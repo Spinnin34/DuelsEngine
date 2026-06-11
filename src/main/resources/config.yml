@@ -1,0 +1,93 @@
+# =====================================================
+#                DuelsEngine - Configuración
+# =====================================================
+
+database:
+  # Tipos: SQLITE, MYSQL
+  type: SQLITE
+  host: localhost
+  port: 3306
+  name: duelsengine
+  user: root
+  password: ""
+  pool-size: 10
+  show-sql: false
+
+matchmaking:
+  # Rango inicial de búsqueda por ELO
+  initial-range: 100
+  # Cuánto crece el rango cada N segundos
+  range-step: 50
+  range-step-seconds: 5
+  max-range: 1000
+  # Tiempo máximo en cola (segundos) antes de cancelar
+  timeout-seconds: 120
+  # Expulsar de la cola si no se mueve durante N segundos. 0 desactiva.
+  afk-kick-seconds: 60
+
+duel:
+  countdown-seconds: 5
+  end-delay-seconds: 4
+  request-timeout-seconds: 30
+  # Duelos recientes guardados en memoria por jugador para /duel history
+  match-history-size: 20
+  # Distancia mínima de spawn entre equipos
+  spawn-protection-ticks: 40
+  # ELO base ganado/perdido (modulado por diferencia de ELO)
+  base-elo-change: 25
+
+elo:
+  # ELO inicial del jugador
+  start: 100
+  # Umbral para subir de rango
+  rank-threshold: 2000
+  # Al subir de rango, el ELO vuelve a este valor
+  reset-to: 100
+  ranks:
+    - { id: BRONZE,    name: "&#cd7f32Bronce",     min: 0 }
+    - { id: SILVER,    name: "&#c0c0c0Plata",      min: 1 }
+    - { id: GOLD,      name: "&#ffd700Oro",        min: 2 }
+    - { id: PLATINUM,  name: "&#9adcffPlatino",    min: 3 }
+    - { id: DIAMOND,   name: "&#5fc8ffDiamante",   min: 4 }
+    - { id: MASTER,    name: "&#a455ffMaestro",    min: 5 }
+    - { id: LEGEND,    name: "&#ff5cabLeyenda",    min: 6 }
+
+arenas:
+  # Carpeta donde se guardan las definiciones
+  folder: arenas
+  # Restaurar bloques colocados/rotos durante la partida
+  restore-blocks: true
+  # Eliminar entidades de items/proyectiles tras la partida
+  cleanup-entities: true
+
+party:
+  # Máximo de miembros por party
+  max-members: 8
+  # Las partidas de party NO suman ELO (requisito del usuario)
+  affects-elo: false
+
+kits:
+  folder: kits
+  # Tipos disponibles en el menú: PREDEFINED, CURRENT, MIRROR
+  enabled-types: [PREDEFINED, CURRENT, MIRROR]
+
+cosmetics:
+  enabled: true
+  # Velocidad de animaciones de menú (ticks)
+  menu-animation-speed: 2
+
+# =====================================================
+#  Experiencia de usuario / comodidad
+# =====================================================
+ux:
+  # Brújula‑menú en el slot indicado al entrar al servidor.
+  hotbar-compass: true
+  hotbar-compass-slot: 8
+  # Tras un duelo ranked, vuelve a poner al jugador en cola automáticamente.
+  auto-requeue: false
+  # Mensajes de chat clicables para aceptar/rechazar duelos.
+  clickable-requests: true
+
+messages:
+  prefix: "&#ff5cab&lDuels &8» &r"
+

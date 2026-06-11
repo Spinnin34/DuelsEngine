@@ -1,0 +1,38 @@
+name: DuelsEngine
+version: '${project.version}'
+main: p.duelsEngine.DuelsEngine
+api-version: '1.21'
+load: POSTWORLD
+author: Karmancos
+description: Sistema profesional de duelos con ELO, arenas dinámicas, matchmaking, parties, kits y cosméticos.
+softdepend: [KarmancosUI]
+
+commands:
+  duel:
+    description: Comando principal de duelos.
+    aliases: [duels, d]
+    usage: /duel [accept|deny|cancel|menu] [jugador]
+  party:
+    description: Gestión de party.
+    aliases: [p]
+    usage: /party <create|invite|accept|leave|disband|list>
+  duelsadmin:
+    description: Comandos de administración de DuelsEngine.
+    aliases: [dadmin]
+    usage: /duelsadmin <reload|arena create|arena setpos|arena setspawn|kit|stats>
+    permission: duelsengine.admin
+
+permissions:
+  duelsengine.use:
+    description: Acceso básico al sistema de duelos.
+    default: true
+  duelsengine.party:
+    description: Permite crear y gestionar parties.
+    default: true
+  duelsengine.admin:
+    description: Acceso administrativo total.
+    default: op
+    children:
+      duelsengine.use: true
+      duelsengine.party: true
+
