@@ -7,6 +7,7 @@ import p.duelsEngine.duel.DuelMode;
 import p.duelsEngine.kit.Kit;
 import p.duelsEngine.kit.KitType;
 import p.duelsEngine.util.ItemBuilder;
+import p.duelsEngine.util.Messages;
 
 public class KitSelectorMenu extends Menu {
 
@@ -23,13 +24,25 @@ public class KitSelectorMenu extends Menu {
         for (Kit kit : plugin().getKitManager().all()) {
             if (slot >= 44) break;
             if (slot % 9 == 8) slot += 2;
+            boolean personal = plugin().getKitManager().hasPersonalLoadout(viewer.getUniqueId(), kit);
             set(slot, new ItemBuilder(kit.icon())
                             .name("<#5fc8ff>" + kit.displayName())
-                            .lore("<gray>Click para usar este kit.").glow().build(),
+                            .lore("<gray>Click izquierdo para usar.",
+                                  "<gray>Click derecho para ver/organizar.",
+                                  personal ? "<green>Layout personal guardado." : "<dark_gray>Sin layout personal.").glow().build(),
                     (p, t) -> {
+                        if (t.isRightClick()) {
+                            new KitLayoutMenu(plugin(), mode, kit).open(p);
+                            return;
+                        }
                         p.closeInventory();
-                        plugin().getMatchmakingManager().enqueue(p, mode, KitType.PREDEFINED, kit);
-                        p.sendMessage("§aHas entrado a la cola con kit §f" + kit.displayName());
+                        if (mode == DuelMode.PARTY) {
+                            plugin().getPartyManager().startPartyDuel(p, KitType.PREDEFINED, kit);
+                            return;
+                        }
+                        if (plugin().getMatchmakingManager().enqueue(p, mode, KitType.PREDEFINED, kit)) {
+                            Messages.sendRaw(p, "&aHas entrado a la cola con kit &f" + kit.displayName());
+                        }
                     });
             slot++;
         }

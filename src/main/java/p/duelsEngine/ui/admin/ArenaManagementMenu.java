@@ -10,6 +10,7 @@ import p.duelsEngine.ui.ConfirmMenu;
 import p.duelsEngine.ui.PaginatedMenu;
 import p.duelsEngine.util.ItemBuilder;
 import p.duelsEngine.util.PluginIds;
+import p.duelsEngine.util.Messages;
 import p.duelsEngine.util.Sounds;
 
 import java.io.IOException;
@@ -52,7 +53,7 @@ public class ArenaManagementMenu extends PaginatedMenu<Arena> {
                     "Eliminar la arena '" + arena.id() + "'",
                     p -> {
                         if (plugin().getArenaManager().delete(arena.id())) {
-                            p.sendMessage("§cArena §f" + arena.id() + " §celiminada.");
+                            Messages.sendRaw(p, "&cArena &f" + arena.id() + " &celiminada.");
                             new ArenaManagementMenu(plugin()).open(p);
                         }
                     },
@@ -71,20 +72,20 @@ public class ArenaManagementMenu extends PaginatedMenu<Arena> {
                     case "1", "g1", "grupo1", "group1", "a" -> arena.setSpawnGroup1(viewer.getLocation());
                     case "2", "g2", "grupo2", "group2", "b" -> arena.setSpawnGroup2(viewer.getLocation());
                     default -> {
-                        viewer.sendMessage("§cDebe ser pos1, pos2, grupo1 o grupo2.");
+                        Messages.sendRaw(viewer, "&cDebe ser pos1, pos2, grupo1 o grupo2.");
                         new ArenaManagementMenu(plugin()).open(viewer);
                         return;
                     }
                 }
-                try { plugin().getArenaManager().save(arena); viewer.sendMessage("§aPunto definido y guardado."); }
-                catch (IOException ex) { viewer.sendMessage("§cError: " + ex.getMessage()); }
+                try { plugin().getArenaManager().save(arena); Messages.sendRaw(viewer, "&aPunto definido y guardado."); }
+                catch (IOException ex) { Messages.sendRaw(viewer, "&cError: " + ex.getMessage()); }
                 new ArenaManagementMenu(plugin()).open(viewer);
             });
             return;
         }
         Sounds.click(viewer);
         if (arena.center() != null) viewer.teleportAsync(arena.center());
-        viewer.sendMessage("§aTeleportado al centro de §f" + arena.id());
+        Messages.sendRaw(viewer, "&aTeleportado al centro de &f" + arena.id());
     }
 
     @Override
@@ -101,17 +102,17 @@ public class ArenaManagementMenu extends PaginatedMenu<Arena> {
                     ChatInput.await(p, "Escribe el ID de la nueva arena", text -> {
                         if (text == null) { new ArenaManagementMenu(plugin()).open(p); return; }
                         if (!PluginIds.isSafeId(text)) {
-                            p.sendMessage("§cID inválido. Usa 2-32 caracteres alfanuméricos, _ o -.");
+                            Messages.sendRaw(p, "&cID inválido. Usa 2-32 caracteres alfanuméricos, _ o -.");
                             new ArenaManagementMenu(plugin()).open(p); return;
                         }
                         if (plugin().getArenaManager().get(text) != null) {
-                            p.sendMessage("§cYa existe una arena con ese ID.");
+                            Messages.sendRaw(p, "&cYa existe una arena con ese ID.");
                             new ArenaManagementMenu(plugin()).open(p); return;
                         }
                         Arena arena = new Arena(text, "&f" + text, p.getWorld(), null, null, null, null);
                         plugin().getArenaManager().register(arena);
-                        try { plugin().getArenaManager().save(arena); p.sendMessage("§aArena §f" + text + " §acreada."); }
-                        catch (IOException ex) { p.sendMessage("§cError: " + ex.getMessage()); }
+                        try { plugin().getArenaManager().save(arena); Messages.sendRaw(p, "&aArena &f" + text + " &acreada."); }
+                        catch (IOException ex) { Messages.sendRaw(p, "&cError: " + ex.getMessage()); }
                         new ArenaManagementMenu(plugin()).open(p);
                     });
                 });

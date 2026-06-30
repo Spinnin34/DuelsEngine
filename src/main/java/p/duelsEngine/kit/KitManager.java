@@ -19,6 +19,7 @@ public class KitManager {
     private final DuelsEngine plugin;
     private final Map<String, Kit> kits = new LinkedHashMap<>();
     private File folder;
+    private File personalFolder;
 
     public KitManager(DuelsEngine plugin) {
         this.plugin = plugin;
@@ -28,6 +29,8 @@ public class KitManager {
         kits.clear();
         folder = new File(plugin.getDataFolder(), plugin.getConfig().getString("kits.folder", "kits"));
         if (!folder.exists()) folder.mkdirs();
+        personalFolder = new File(plugin.getDataFolder(), plugin.getConfig().getString("kits.personal-folder", "kit-layouts"));
+        if (!personalFolder.exists()) personalFolder.mkdirs();
 
         File[] files = folder.listFiles((dir, name) -> name.endsWith(".yml"));
         if (files == null || files.length == 0) {
@@ -77,6 +80,53 @@ public class KitManager {
 
     public Collection<Kit> all() { return kits.values(); }
 
+    public record KitLoadout(ItemStack[] contents, ItemStack[] armor, ItemStack offhand) {}
+
+    public KitLoadout loadoutFor(Player player, Kit kit) {
+        return loadoutFor(player.getUniqueId(), kit);
+    }
+
+    public KitLoadout loadoutFor(UUID uuid, Kit kit) {
+        KitLoadout personal = loadPersonalLoadout(uuid, kit);
+        if (personal != null) return personal;
+        return new KitLoadout(cloneArr(kit.contents()), cloneArr(kit.armor()), kit.offhand() == null ? null : kit.offhand().clone());
+    }
+
+    public boolean hasPersonalLoadout(UUID uuid, Kit kit) {
+        return kit != null && personalFile(uuid, kit).exists();
+    }
+
+    public void applyTo(Player player, Kit kit) {
+        KitLoadout loadout = loadoutFor(player, kit);
+        player.getInventory().clear();
+        player.getInventory().setArmorContents(new ItemStack[4]);
+        player.getInventory().setContents(cloneArr(loadout.contents()));
+        player.getInventory().setArmorContents(cloneArr(loadout.armor()));
+        if (loadout.offhand() != null) player.getInventory().setItemInOffHand(loadout.offhand().clone());
+        player.updateInventory();
+    }
+
+    public void savePersonalLoadout(UUID uuid, Kit kit, ItemStack[] contents, ItemStack[] armor, ItemStack offhand) throws IOException {
+        if (kit == null || !PluginIds.isSafeId(kit.id())) throw new IllegalArgumentException("Kit inválido");
+        File file = personalFile(uuid, kit);
+        File parent = file.getParentFile();
+        if (!parent.exists()) parent.mkdirs();
+
+        KitLoadout loadout = new KitLoadout(cloneArr(contents), cloneArr(armor), offhand == null ? null : offhand.clone());
+        YamlConfiguration cfg = new YamlConfiguration();
+        cfg.set("kit", kit.id());
+        cfg.set("contents", Arrays.asList(loadout.contents()));
+        cfg.set("armor", Arrays.asList(loadout.armor()));
+        cfg.set("offhand", loadout.offhand());
+        cfg.save(file);
+    }
+
+    public boolean deletePersonalLoadout(UUID uuid, Kit kit) {
+        if (kit == null) return false;
+        File file = personalFile(uuid, kit);
+        return file.exists() && file.delete();
+    }
+
     public boolean delete(String id) {
         if (id == null) return false;
         Kit removed = kits.remove(id.toLowerCase());
@@ -88,6 +138,28 @@ public class KitManager {
     }
 
     public File folder() { return folder; }
+
+    private KitLoadout loadPersonalLoadout(UUID uuid, Kit kit) {
+        if (kit == null) return null;
+        File file = personalFile(uuid, kit);
+        if (!file.exists()) return null;
+        try {
+            YamlConfiguration cfg = YamlConfiguration.loadConfiguration(file);
+            return new KitLoadout(
+                    readArray(cfg, "contents", 36),
+                    readArray(cfg, "armor", 4),
+                    cfg.getItemStack("offhand"));
+        } catch (RuntimeException ex) {
+            plugin.getLogger().warning("No se pudo cargar el layout personal de " + uuid + " para " + kit.id()
+                    + ": " + ex.getMessage());
+            return null;
+        }
+    }
+
+    private File personalFile(UUID uuid, Kit kit) {
+        String safeKitId = PluginIds.isSafeId(kit.id()) ? kit.id() : kit.id().replaceAll("[^a-zA-Z0-9_-]", "_");
+        return new File(new File(personalFolder, uuid.toString()), safeKitId + ".yml");
+    }
 
     public void saveFromPlayer(Player player, String id, String displayName, Material icon) throws IOException {
         if (!PluginIds.isSafeId(id)) throw new IllegalArgumentException("ID de kit inválido");
@@ -183,6 +255,8 @@ public class KitManager {
             cfg.set("contents", Arrays.asList(contents));
             cfg.set("armor", Arrays.asList(armor));
             cfg.save(new File(folder, "iron.yml"));
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            plugin.getLogger().warning("No se pudo crear el kit por defecto: " + e.getMessage());
+        }
     }
 }

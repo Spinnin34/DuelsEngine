@@ -10,7 +10,9 @@ import org.jetbrains.annotations.NotNull;
 import p.duelsEngine.DuelsEngine;
 import p.duelsEngine.duel.DuelMode;
 import p.duelsEngine.kit.KitType;
+import p.duelsEngine.party.Party;
 import p.duelsEngine.ui.MainMenu;
+import p.duelsEngine.ui.PartyMenu;
 import p.duelsEngine.util.Messages;
 
 import java.util.*;
@@ -41,29 +43,36 @@ public class DuelCommand implements CommandExecutor, TabCompleter {
         }
         switch (args[0].toLowerCase()) {
             case "queue", "q" -> {
-                if (args.length < 2) { p.sendMessage("§cUso: /duel queue <1v1|2v2|party>"); return true; }
+                if (args.length < 2) { Messages.sendRaw(p, "<red>Uso: /duel queue <1v1|2v2|party>"); return true; }
                 DuelMode mode = parseMode(args[1]);
-                if (mode == null) { p.sendMessage("§cModo inválido."); return true; }
+                if (mode == null) { Messages.sendRaw(p, "<red>Modo inválido."); return true; }
                 boolean queued = plugin.getMatchmakingManager().enqueue(p, mode, KitType.PREDEFINED,
                         plugin.getKitManager().all().stream().findFirst().orElse(null));
                 if (queued) {
-                    Messages.send(p, "in-queue", Map.of("mode", mode.name(), "elo",
+                    Messages.send(p, "in-queue", Map.of("mode", mode.displayName(), "elo",
                             String.valueOf(eloOf(p)), "time", "0"));
                 }
             }
+            case "joinqueue" -> joinQueueFromChat(p, args);
+            case "quick", "rapido", "rápido" -> plugin.getMatchmakingManager().enqueueQuick(p);
+            case "party" -> handlePartyCommand(p, args);
             case "leave" -> {
                 // Salir de cola y/o espectador
+                boolean leftQueue = plugin.getMatchmakingManager().leave(p.getUniqueId());
                 if (plugin.getDuelManager().isInDuel(p.getUniqueId())) {
                     var d = plugin.getDuelManager().getDuel(p.getUniqueId());
                     if (d != null && d.spectators().contains(p.getUniqueId())) {
                         plugin.getDuelManager().removeSpectator(p);
+                        return true;
                     }
+                    Messages.sendRaw(p, "<red>No puedes salir de un duelo en curso con este comando.");
+                    return true;
                 }
-                plugin.getMatchmakingManager().leave(p.getUniqueId());
-                Messages.send(p, "left-queue");
+                if (leftQueue) Messages.send(p, "left-queue");
+                else Messages.sendRaw(p, "<yellow>No estas en cola.");
             }
             case "accept" -> {
-                if (args.length < 2) { p.sendMessage("§cUso: /duel accept <jugador>"); return true; }
+                if (args.length < 2) { Messages.sendRaw(p, "<red>Uso: /duel accept <jugador>"); return true; }
                 Player ch = Bukkit.getPlayerExact(args[1]);
                 if (ch == null) { Messages.send(p, "player-not-found", Map.of("player", args[1])); return true; }
                 acceptRequest(p, ch);
@@ -74,7 +83,7 @@ public class DuelCommand implements CommandExecutor, TabCompleter {
                 if (ch == null) return true;
                 Map<UUID, PendingRequest> map = requests.get(p.getUniqueId());
                 if (map != null) map.remove(ch.getUniqueId());
-                p.sendMessage("§cHas rechazado el duelo.");
+                Messages.sendRaw(p, "<red>Has rechazado el duelo.");
             }
             case "cancel" -> {
                 if (args.length < 2) return true;
@@ -82,51 +91,51 @@ public class DuelCommand implements CommandExecutor, TabCompleter {
                 if (target == null) return true;
                 Map<UUID, PendingRequest> map = requests.get(target.getUniqueId());
                 if (map != null) map.remove(p.getUniqueId());
-                p.sendMessage("§eHas cancelado tu petición.");
+                Messages.sendRaw(p, "<yellow>Has cancelado tu petición.");
             }
             case "stats" -> {
                 String target = args.length >= 2 ? args[1] : p.getName();
                 Player tp = Bukkit.getPlayerExact(target);
                 if (tp == null) { Messages.send(p, "player-not-found", Map.of("player", target)); return true; }
                 var prof = plugin.getProfileRepository().getCached(tp.getUniqueId());
-                if (prof == null) { p.sendMessage("§cPerfil no cargado todavía."); return true; }
+                if (prof == null) { Messages.sendRaw(p, "<red>Perfil no cargado todavía."); return true; }
                 int total = prof.getWins() + prof.getLosses() + prof.getDraws();
                 double wr = total == 0 ? 0 : (prof.getWins() * 100.0 / total);
-                p.sendMessage(Messages.raw("<#ff5cab>━━━━━━━━━━ <#5fc8ff>" + tp.getName() + " <#ff5cab>━━━━━━━━━━"));
-                p.sendMessage(Messages.raw("<gray>Rango: " + plugin.getRankManager().rankOf(prof).displayName()));
-                p.sendMessage(Messages.raw("<gray>ELO: <yellow>" + prof.getElo()));
-                p.sendMessage(Messages.raw("<gray>V/D/E: <green>" + prof.getWins()
-                        + " <gray>/ <red>" + prof.getLosses() + " <gray>/ <yellow>" + prof.getDraws()));
-                p.sendMessage(Messages.raw("<gray>Winrate: <gold>" + String.format("%.1f%%", wr)));
+                Messages.sendRaw(p, "<#ff5cab>━━━━━━━━━━ <#5fc8ff>" + tp.getName() + " <#ff5cab>━━━━━━━━━━");
+                Messages.sendRaw(p, "<gray>Rango: " + plugin.getRankManager().rankOf(prof).displayName());
+                Messages.sendRaw(p, "<gray>ELO: <yellow>" + prof.getElo());
+                Messages.sendRaw(p, "<gray>V/D/E: <green>" + prof.getWins()
+                        + " <gray>/ <red>" + prof.getLosses() + " <gray>/ <yellow>" + prof.getDraws());
+                Messages.sendRaw(p, "<gray>Winrate: <gold>" + String.format("%.1f%%", wr));
             }
             case "top" -> new p.duelsEngine.ui.LeaderboardMenu(plugin).open(p);
             case "history" -> new p.duelsEngine.ui.HistoryMenu(plugin, p).open(p);
             case "rematch" -> {
                 UUID last = plugin.getDuelManager().lastOpponentOf(p.getUniqueId());
-                if (last == null) { p.sendMessage("§cNo tienes ningún oponente reciente."); return true; }
+                if (last == null) { Messages.sendRaw(p, "<red>No tienes ningún oponente reciente."); return true; }
                 Player opp = Bukkit.getPlayer(last);
-                if (opp == null || !opp.isOnline()) { p.sendMessage("§cTu rival no está conectado."); return true; }
+                if (opp == null || !opp.isOnline()) { Messages.sendRaw(p, "<red>Tu rival no está conectado."); return true; }
                 if (plugin.getDuelManager().isInDuel(p.getUniqueId()) ||
                         plugin.getDuelManager().isInDuel(opp.getUniqueId())) {
                     Messages.send(p, "already-in-duel"); return true;
                 }
                 sendRequest(p, opp);
-                p.sendMessage("§aRevancha enviada a §f" + opp.getName());
+                Messages.sendRaw(p, "<green>Revancha enviada a <white>" + opp.getName());
             }
             case "spectate", "spec" -> {
-                if (args.length < 2) { p.sendMessage("§7/duel spectate <jugador>"); return true; }
+                if (args.length < 2) { Messages.sendRaw(p, "<gray>/duel spectate <jugador>"); return true; }
                 Player target = Bukkit.getPlayerExact(args[1]);
                 if (target == null) { Messages.send(p, "player-not-found", Map.of("player", args[1])); return true; }
                 var d = plugin.getDuelManager().getDuel(target.getUniqueId());
-                if (d == null) { p.sendMessage("§cEse jugador no está en un duelo."); return true; }
+                if (d == null) { Messages.sendRaw(p, "<red>Ese jugador no está en un duelo."); return true; }
                 if (!plugin.getDuelManager().spectate(p, d))
-                    p.sendMessage("§cNo puedes espectar (ya estás en un duelo o el duelo terminó).");
+                    Messages.sendRaw(p, "<red>No puedes espectar (ya estás en un duelo o el duelo terminó).");
             }
             default -> {
                 // /duel <jugador> => enviar reto 1v1 con kit actual
                 Player target = Bukkit.getPlayerExact(args[0]);
                 if (target == null) { Messages.send(p, "player-not-found", Map.of("player", args[0])); return true; }
-                if (target.equals(p)) { p.sendMessage("§cNo puedes retarte a ti mismo."); return true; }
+                if (target.equals(p)) { Messages.sendRaw(p, "<red>No puedes retarte a ti mismo."); return true; }
                 sendRequest(p, target);
             }
         }
@@ -145,9 +154,16 @@ public class DuelCommand implements CommandExecutor, TabCompleter {
         }
         if (plugin.getMatchmakingManager().isQueued(challenger.getUniqueId())
                 || plugin.getMatchmakingManager().isQueued(target.getUniqueId())) {
-            challenger.sendMessage("§cNo puedes retar a jugadores que están en cola.");
+            Messages.sendRaw(challenger, "<red>No puedes retar a jugadores que están en cola.");
             return;
         }
+        if (plugin.getPartyManager().getParty(challenger.getUniqueId()) != null
+                || plugin.getPartyManager().getParty(target.getUniqueId()) != null) {
+            Messages.sendRaw(challenger, "<red>No puedes retar mientras estás en una party.");
+            return;
+        }
+        // Limpiar peticiones expiradas antes de crear una nueva
+        requests.values().forEach(m -> m.entrySet().removeIf(e -> e.getValue().expiresAt < System.currentTimeMillis()));
         long timeout = plugin.getConfig().getInt("duel.request-timeout-seconds", 30) * 1000L;
         requests.computeIfAbsent(target.getUniqueId(), k -> new ConcurrentHashMap<>())
                 .put(challenger.getUniqueId(),
@@ -196,18 +212,118 @@ public class DuelCommand implements CommandExecutor, TabCompleter {
         return pf == null ? plugin.getConfig().getInt("elo.start", 100) : pf.getElo();
     }
 
+    private void joinQueueFromChat(Player p, String[] args) {
+        if (args.length < 4) {
+            Messages.sendRaw(p, "<red>Esta invitación de cola ya no es válida.");
+            return;
+        }
+        DuelMode mode = parseMode(args[1]);
+        if (mode == null || mode == DuelMode.PARTY) {
+            Messages.sendRaw(p, "<red>Modo inválido.");
+            return;
+        }
+        KitType kitType;
+        try {
+            kitType = KitType.valueOf(args[2].toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            Messages.sendRaw(p, "<red>Tipo de kit inválido.");
+            return;
+        }
+
+        p.duelsEngine.kit.Kit kit = null;
+        if (kitType == KitType.PREDEFINED) {
+            kit = plugin.getKitManager().get(args[3]);
+            if (kit == null) {
+                Messages.sendRaw(p, "<red>Ese kit ya no está disponible.");
+                return;
+            }
+        }
+
+        String groupId = args.length >= 5 ? args[4] : null;
+        boolean queued = plugin.getMatchmakingManager().enqueueFromChat(p, mode, kitType, kit, groupId);
+        if (queued) {
+            Messages.send(p, "in-queue", Map.of("mode", mode.displayName(), "elo",
+                    String.valueOf(eloOf(p)), "time", "0"));
+        }
+    }
+
+    private void handlePartyCommand(Player p, String[] args) {
+        if (!p.hasPermission("duelsengine.party")) {
+            Messages.sendRaw(p, "<red>No tienes permiso para usar parties.");
+            return;
+        }
+        if (args.length == 1) {
+            new PartyMenu(plugin).open(p);
+            return;
+        }
+        switch (args[1].toLowerCase()) {
+            case "menu", "open", "inventario" -> new PartyMenu(plugin).open(p);
+            case "create" -> plugin.getPartyManager().create(p);
+            case "invite" -> {
+                if (args.length < 3) { Messages.sendRaw(p, "<red>Uso: /duels party invite <jugador>"); return; }
+                Player target = Bukkit.getPlayerExact(args[2]);
+                if (target == null) { Messages.send(p, "player-not-found", Map.of("player", args[2])); return; }
+                if (target.equals(p)) { Messages.sendRaw(p, "<red>No puedes invitarte a ti mismo."); return; }
+                plugin.getPartyManager().invite(p, target);
+            }
+            case "accept" -> {
+                if (args.length < 3) { Messages.sendRaw(p, "<red>Uso: /duels party accept <jugador>"); return; }
+                Player leader = Bukkit.getPlayerExact(args[2]);
+                if (leader == null) { Messages.send(p, "player-not-found", Map.of("player", args[2])); return; }
+                if (!plugin.getPartyManager().accept(p, leader)) Messages.sendRaw(p, "<red>No hay invitación válida.");
+            }
+            case "kick" -> {
+                if (args.length < 3) { Messages.sendRaw(p, "<red>Uso: /duels party kick <jugador>"); return; }
+                Player target = Bukkit.getPlayerExact(args[2]);
+                if (target == null) { Messages.send(p, "player-not-found", Map.of("player", args[2])); return; }
+                if (!plugin.getPartyManager().kick(p, target)) Messages.sendRaw(p, "<red>No puedes expulsar a ese jugador.");
+            }
+            case "giveowner", "owner", "leader" -> {
+                if (args.length < 3) { Messages.sendRaw(p, "<red>Uso: /duels party giveowner <jugador>"); return; }
+                Player target = Bukkit.getPlayerExact(args[2]);
+                if (target == null) { Messages.send(p, "player-not-found", Map.of("player", args[2])); return; }
+                if (!plugin.getPartyManager().transferOwner(p, target)) {
+                    Messages.sendRaw(p, "<red>No puedes transferir la party a ese jugador.");
+                }
+            }
+            case "leave" -> plugin.getPartyManager().leave(p);
+            case "disband" -> {
+                Party party = plugin.getPartyManager().getParty(p.getUniqueId());
+                if (party != null && party.leader().equals(p.getUniqueId())) plugin.getPartyManager().disband(party);
+                else Messages.sendRaw(p, "<red>Sólo el líder puede disolver la party.");
+            }
+            case "list" -> sendPartyList(p);
+            default -> Messages.sendRaw(p, "<gray>/duels party <create|invite|accept|kick|giveowner|menu>");
+        }
+    }
+
+    private void sendPartyList(Player p) {
+        Party party = plugin.getPartyManager().getParty(p.getUniqueId());
+        if (party == null) { Messages.sendRaw(p, "<gray>No estás en ninguna party."); return; }
+        StringBuilder sb = new StringBuilder("<yellow>Party (" + party.size() + "): ");
+        for (var u : party.members()) {
+            Player member = Bukkit.getPlayer(u);
+            sb.append(member != null ? "<green>" + member.getName() : "<gray>?").append("<gray>, ");
+        }
+        Messages.sendRaw(p, sb.toString());
+    }
+
     @Override
     public List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command cmd,
                                       @NotNull String label, @NotNull String[] args) {
         if (args.length == 1) {
             List<String> base = new ArrayList<>(List.of(
-                    "menu", "queue", "leave", "accept", "deny", "cancel",
-                    "stats", "top", "history", "rematch", "spectate"));
+                    "menu", "queue", "quick", "leave", "accept", "deny", "cancel",
+                    "stats", "top", "history", "rematch", "spectate", "party"));
             Bukkit.getOnlinePlayers().forEach(p -> base.add(p.getName()));
             return base;
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("queue"))
             return List.of("1v1", "2v2", "party");
+        if (args.length == 2 && args[0].equalsIgnoreCase("party"))
+            return List.of("menu", "create", "invite", "accept", "kick", "giveowner", "leave", "disband", "list");
+        if (args.length == 3 && args[0].equalsIgnoreCase("party"))
+            return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
         if (args.length == 2)
             return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
         return Collections.emptyList();

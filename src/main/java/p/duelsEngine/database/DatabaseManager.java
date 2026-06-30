@@ -23,6 +23,7 @@ public class DatabaseManager {
 
     private final DuelsEngine plugin;
     private SessionFactory sessionFactory;
+    private String type = "SQLITE";
 
     public DatabaseManager(DuelsEngine plugin) {
         this.plugin = plugin;
@@ -31,7 +32,8 @@ public class DatabaseManager {
     public void start() {
         ConfigurationSection cfg = plugin.getConfig().getConfigurationSection("database");
         if (cfg == null) throw new IllegalStateException("Falta sección 'database' en config.yml");
-        String type = cfg.getString("type", "SQLITE").toUpperCase();
+        this.type = cfg.getString("type", "SQLITE").toUpperCase();
+        boolean sqlite = "SQLITE".equals(type);
 
         Map<String, Object> settings = new HashMap<>();
         settings.put(AvailableSettings.HBM2DDL_AUTO, "update");
@@ -39,9 +41,10 @@ public class DatabaseManager {
         settings.put(AvailableSettings.FORMAT_SQL, false);
         settings.put(AvailableSettings.CONNECTION_PROVIDER,
                 "org.hibernate.hikaricp.internal.HikariCPConnectionProvider");
-        settings.put("hibernate.hikari.maximumPoolSize", String.valueOf(cfg.getInt("pool-size", 10)));
+        settings.put("hibernate.hikari.maximumPoolSize", String.valueOf(sqlite ? 1 : cfg.getInt("pool-size", 10)));
         settings.put("hibernate.hikari.minimumIdle", "1");
         settings.put("hibernate.hikari.idleTimeout", "30000");
+        settings.put("hibernate.hikari.connectionTimeout", "30000");
 
         if ("MYSQL".equals(type)) {
             String url = "jdbc:mysql://" + cfg.getString("host", "localhost")
@@ -55,8 +58,10 @@ public class DatabaseManager {
         } else {
             // SQLite (community dialect)
             String dbFile = plugin.getDataFolder().getAbsolutePath().replace("\\", "/") + "/duelsengine.db";
+            String url = "jdbc:sqlite:" + dbFile
+                    + "?journal_mode=WAL&synchronous=NORMAL&busy_timeout=10000";
             settings.put(AvailableSettings.JAKARTA_JDBC_DRIVER, "org.sqlite.JDBC");
-            settings.put(AvailableSettings.JAKARTA_JDBC_URL, "jdbc:sqlite:" + dbFile);
+            settings.put(AvailableSettings.JAKARTA_JDBC_URL, url);
             settings.put(AvailableSettings.JAKARTA_JDBC_USER, "");
             settings.put(AvailableSettings.JAKARTA_JDBC_PASSWORD, "");
             settings.put(AvailableSettings.DIALECT, "org.hibernate.community.dialect.SQLiteDialect");
@@ -77,6 +82,7 @@ public class DatabaseManager {
                     .buildMetadata()
                     .buildSessionFactory();
             plugin.getLogger().info("Hibernate inicializado correctamente (" + type + ").");
+            if (sqlite) plugin.getLogger().info("SQLite configurado con WAL, busy_timeout=10000ms y pool de 1 conexión.");
         } finally {
             Thread.currentThread().setContextClassLoader(prev);
         }
@@ -87,6 +93,7 @@ public class DatabaseManager {
     }
 
     public SessionFactory sessionFactory() { return sessionFactory; }
+    public boolean isSqlite() { return "SQLITE".equals(type); }
 
     /** Ejecuta una unidad de trabajo transaccional. */
     public void inTransaction(Consumer<org.hibernate.Session> work) {

@@ -12,11 +12,13 @@ public class MenuListener implements Listener {
     @EventHandler
     public void onClick(InventoryClickEvent e) {
         if (KitEditorMenu.Bridge.handle(e)) return;
+        if (KitLayoutMenu.Bridge.handle(e)) return;
         if (e.getInventory().getHolder() instanceof Menu menu) menu.handleClick(e);
     }
 
     @EventHandler
     public void onDrag(InventoryDragEvent e) {
+        if (KitLayoutMenu.Bridge.handleDrag(e)) return;
         if (e.getInventory().getHolder() instanceof KitEditorMenu) return; // permitir drag en editor
         if (e.getInventory().getHolder() instanceof Menu) e.setCancelled(true);
     }
@@ -24,6 +26,7 @@ public class MenuListener implements Listener {
     @EventHandler
     public void onClose(InventoryCloseEvent e) {
         if (KitEditorMenu.Bridge.handleClose(e)) return;
+        if (KitLayoutMenu.Bridge.handleClose(e)) return;
         if (e.getInventory().getHolder() instanceof Menu menu) menu.handleClose(e);
     }
 }

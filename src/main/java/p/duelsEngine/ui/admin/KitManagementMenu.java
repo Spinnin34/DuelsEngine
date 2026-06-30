@@ -10,6 +10,7 @@ import p.duelsEngine.ui.ConfirmMenu;
 import p.duelsEngine.ui.PaginatedMenu;
 import p.duelsEngine.util.ItemBuilder;
 import p.duelsEngine.util.PluginIds;
+import p.duelsEngine.util.Messages;
 import p.duelsEngine.util.Sounds;
 
 import java.util.ArrayList;
@@ -50,7 +51,7 @@ public class KitManagementMenu extends PaginatedMenu<Kit> {
                     "Eliminar el kit '" + kit.id() + "'",
                     p -> {
                         if (plugin().getKitManager().delete(kit.id())) {
-                            p.sendMessage("§cKit §f" + kit.id() + " §celiminado.");
+                            Messages.sendRaw(p, "&cKit &f" + kit.id() + " &celiminado.");
                             new KitManagementMenu(plugin()).open(p);
                         }
                     },
@@ -64,13 +65,12 @@ public class KitManagementMenu extends PaginatedMenu<Kit> {
                     text -> {
                         if (text == null) { new KitManagementMenu(plugin()).open(viewer); return; }
                         Material m = Material.matchMaterial(text.toUpperCase());
-                        if (m == null) { viewer.sendMessage("§cMaterial inválido."); }
+                        if (m == null) { Messages.sendRaw(viewer, "&cMaterial inválido."); }
                         else {
                             try {
-                                // Re-guardar con nuevo icono (manteniendo contenidos)
                                 plugin().getKitManager().saveFromPlayerLike(kit, m);
-                                viewer.sendMessage("§aIcono actualizado.");
-                            } catch (Exception ex) { viewer.sendMessage("§cError: " + ex.getMessage()); }
+                                Messages.sendRaw(viewer, "&aIcono actualizado.");
+                            } catch (Exception ex) { Messages.sendRaw(viewer, "&cError: " + ex.getMessage()); }
                         }
                         new KitManagementMenu(plugin()).open(viewer);
                     });
@@ -94,15 +94,15 @@ public class KitManagementMenu extends PaginatedMenu<Kit> {
                     ChatInput.await(p, "Escribe el ID del nuevo kit (sin espacios)", text -> {
                         if (text == null) { new KitManagementMenu(plugin()).open(p); return; }
                         if (!PluginIds.isSafeId(text)) {
-                            p.sendMessage("§cID inválido. Usa 2-32 caracteres alfanuméricos, _ o -.");
+                            Messages.sendRaw(p, "&cID inválido. Usa 2-32 caracteres alfanuméricos, _ o -.");
                             new KitManagementMenu(plugin()).open(p);
                             return;
                         }
                         try {
                             plugin().getKitManager().saveFromPlayer(p, text, "&f" + text, Material.DIAMOND_SWORD);
-                            p.sendMessage("§aKit §f" + text + " §acreado.");
+                            Messages.sendRaw(p, "&aKit &f" + text + " &acreado.");
                         } catch (Exception ex) {
-                            p.sendMessage("§cError: " + ex.getMessage());
+                            Messages.sendRaw(p, "&cError: " + ex.getMessage());
                         }
                         new KitManagementMenu(plugin()).open(p);
                     });

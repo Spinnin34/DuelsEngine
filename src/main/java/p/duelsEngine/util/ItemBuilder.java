@@ -71,8 +71,20 @@ public final class ItemBuilder {
     }
 
     public ItemStack build() {
-        if (meta != null) item.setItemMeta(meta);
+        if (meta != null) {
+            hideUiDetails(meta);
+            item.setItemMeta(meta);
+        }
         return item;
+    }
+
+    public static void hideUiDetails(ItemMeta meta) {
+        if (meta == null) return;
+        for (ItemFlag flag : ItemFlag.values()) {
+            String name = flag.name();
+            if (name.equals("HIDE_TOOLTIP") || name.equals("HIDE_ITEM_NAME")) continue;
+            meta.addItemFlags(flag);
+        }
     }
 }
 

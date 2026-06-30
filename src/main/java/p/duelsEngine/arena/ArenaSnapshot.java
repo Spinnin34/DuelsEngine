@@ -2,6 +2,7 @@ package p.duelsEngine.arena;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
 
@@ -15,8 +16,10 @@ import java.util.Map;
  */
 public class ArenaSnapshot {
 
+    private static final int WORLD_LIMIT = 29_999_984;
+
     private final Arena arena;
-    private final Map<Long, BlockData> originals = new LinkedHashMap<>();
+    private final Map<BlockKey, BlockData> originals = new LinkedHashMap<>();
 
     public ArenaSnapshot(Arena arena) {
         this.arena = arena;
@@ -24,16 +27,10 @@ public class ArenaSnapshot {
 
     public Arena arena() { return arena; }
 
-    private long key(Block b) {
-        // Empaqueta x,y,z en un long (suficiente para arenas razonables).
-        return ((long) (b.getX() & 0x3FFFFFF) << 38)
-                | ((long) (b.getZ() & 0x3FFFFFF) << 12)
-                | ((long) (b.getY() + 2048) & 0xFFF);
-    }
-
     /** Llamar ANTES de que cambie el bloque (BlockPlace/BlockBreak). */
     public void recordIfAbsent(Block block) {
-        long k = key(block);
+        if (block == null || !canTouch(block.getWorld(), block.getX(), block.getY(), block.getZ())) return;
+        BlockKey k = new BlockKey(block.getX(), block.getY(), block.getZ());
         if (!originals.containsKey(k)) {
             originals.put(k, block.getBlockData().clone());
         }
@@ -41,23 +38,34 @@ public class ArenaSnapshot {
 
     public void restore() {
         if (originals.isEmpty()) return;
-        // Restauramos del último cambiado al primero.
         var entries = new java.util.ArrayList<>(originals.entrySet());
         java.util.Collections.reverse(entries);
         for (var e : entries) {
-            long k = e.getKey();
-            int x = (int) ((k >> 38) & 0x3FFFFFF);
-            // sign-extend 26 bits
-            if ((x & 0x2000000) != 0) x |= 0xFC000000;
-            int z = (int) ((k >> 12) & 0x3FFFFFF);
-            if ((z & 0x2000000) != 0) z |= 0xFC000000;
-            int y = (int) (k & 0xFFF) - 2048;
-            Block b = new Location(arena.world(), x, y, z).getBlock();
-            b.setBlockData(e.getValue(), false);
+            BlockKey k = e.getKey();
+            if (!canTouch(arena.world(), k.x(), k.y(), k.z())) continue;
+            try {
+                Block b = arena.world().getBlockAt(k.x(), k.y(), k.z());
+                b.setBlockData(e.getValue(), false);
+            } catch (RuntimeException ex) {
+                Bukkit.getLogger().warning("[DuelsEngine] Bloque de arena ignorado al restaurar "
+                        + arena.id() + " en " + k.x() + "," + k.y() + "," + k.z()
+                        + ": " + ex.getMessage());
+            }
         }
         originals.clear();
     }
 
     public int size() { return originals.size(); }
+
+    private boolean canTouch(World world, int x, int y, int z) {
+        if (world == null || !world.equals(arena.world())) return false;
+        if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
+        if (Math.abs(x) > WORLD_LIMIT || Math.abs(z) > WORLD_LIMIT) return false;
+        Location loc = new Location(world, x + 0.5, y, z + 0.5);
+        if (!arena.contains(loc)) return false;
+        return world.isChunkLoaded(x >> 4, z >> 4);
+    }
+
+    private record BlockKey(int x, int y, int z) {}
 }
 

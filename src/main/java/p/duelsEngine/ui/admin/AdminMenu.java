@@ -6,6 +6,7 @@ import p.duelsEngine.DuelsEngine;
 import p.duelsEngine.ui.MainMenu;
 import p.duelsEngine.ui.Menu;
 import p.duelsEngine.util.ItemBuilder;
+import p.duelsEngine.util.Messages;
 import p.duelsEngine.util.Sounds;
 
 /**
@@ -61,7 +62,7 @@ public class AdminMenu extends Menu {
                     Sounds.success(p);
                     plugin().reloadConfig();
                     plugin().reloadAll();
-                    p.sendMessage("§aDuelsEngine recargado.");
+                    Messages.sendRaw(p, "&aDuelsEngine recargado.");
                 });
 
         set(31, new ItemBuilder(Material.PLAYER_HEAD)

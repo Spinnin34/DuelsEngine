@@ -18,6 +18,7 @@ public class CountdownBossBar {
     private final BossBar bar;
     private BukkitTask task;
     private final Duel duel;
+    private DuelsEngine plugin;
 
     public CountdownBossBar(Duel duel) {
         this.duel = duel;
@@ -27,12 +28,14 @@ public class CountdownBossBar {
     }
 
     public void start(DuelsEngine plugin, int seconds, Runnable onComplete) {
+        this.plugin = plugin;
         for (UUID u : duel.allParticipants()) {
+            if (plugin.getPracticeManager() != null && plugin.getPracticeManager().isPracticeBotId(u)) continue;
             Player p = Bukkit.getPlayer(u);
             if (p != null) p.showBossBar(bar);
         }
         task = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
-            int remaining = seconds * 10; // décimas
+            int remaining = Math.min(seconds, 300) * 10; // décimas, max 300s
             @Override public void run() {
                 if (remaining <= 0) {
                     cleanup();
@@ -53,6 +56,8 @@ public class CountdownBossBar {
     private void cleanup() {
         if (task != null) { task.cancel(); task = null; }
         for (UUID u : duel.allParticipants()) {
+            if (plugin != null && plugin.getPracticeManager() != null
+                    && plugin.getPracticeManager().isPracticeBotId(u)) continue;
             Player p = Bukkit.getPlayer(u);
             if (p != null) p.hideBossBar(bar);
         }

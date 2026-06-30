@@ -25,40 +25,71 @@ public class ArenaManager {
     public void load() {
         arenas.clear();
         folder = new File(plugin.getDataFolder(), plugin.getConfig().getString("arenas.folder", "arenas"));
-        if (!folder.exists()) folder.mkdirs();
-
-        File[] files = folder.listFiles((d, n) -> n.endsWith(".yml"));
-        if (files == null) return;
-        for (File f : files) {
-            try {
-                YamlConfiguration cfg = YamlConfiguration.loadConfiguration(f);
-                String id = cfg.getString("id", f.getName().replace(".yml", ""));
-                if (!PluginIds.isSafeId(id)) {
-                    plugin.getLogger().warning("Arena ignorada por ID inválido: " + id);
-                    continue;
-                }
-                String name = cfg.getString("name", id);
-                String worldName = cfg.getString("world");
-                if (worldName == null) continue;
-                World w = Bukkit.getWorld(worldName);
-                if (w == null) {
-                    plugin.getLogger().warning("Mundo no cargado para arena " + id + ": " + worldName);
-                    continue;
-                }
-                Location pos1 = readLoc(cfg, "pos1", w, false);
-                Location pos2 = readLoc(cfg, "pos2", w, false);
-                Location spawnGroup1 = readLoc(cfg, "spawn-group-1", w, true);
-                Location spawnGroup2 = readLoc(cfg, "spawn-group-2", w, true);
-                Arena arena = new Arena(id, name, w, pos1, pos2, spawnGroup1, spawnGroup2);
-                arenas.put(id.toLowerCase(), arena);
-                if (!arena.isComplete()) {
-                    plugin.getLogger().warning("Arena incompleta cargada y deshabilitada hasta completarla: " + id);
-                }
-            } catch (Exception e) {
-                plugin.getLogger().warning("Error cargando arena " + f.getName() + ": " + e.getMessage());
-            }
+        if (!folder.exists() && !folder.mkdirs()) {
+            plugin.getLogger().warning("No se pudo crear la carpeta de arenas: " + folder);
         }
-        plugin.getLogger().info("Arenas cargadas: " + arenas.size());
+
+        File[] files = folder.listFiles((d, n) -> n.toLowerCase(Locale.ROOT).endsWith(".yml"));
+        if (files == null) {
+            plugin.getLogger().warning("No se pudieron listar las arenas en: " + folder);
+            return;
+        }
+        int skipped = 0;
+        for (File f : files) {
+            if (!loadFile(f, null, true)) skipped++;
+        }
+        plugin.getLogger().info("Arenas cargadas: " + arenas.size()
+                + (skipped > 0 ? " | ignoradas temporalmente/error: " + skipped : ""));
+    }
+
+    public int loadForWorld(World world) {
+        if (world == null) return 0;
+        ensureFolder();
+        File[] files = folder.listFiles((d, n) -> n.toLowerCase(Locale.ROOT).endsWith(".yml"));
+        if (files == null) return 0;
+        int before = arenas.size();
+        for (File file : files) {
+            loadFile(file, world, false);
+        }
+        return arenas.size() - before;
+    }
+
+    private boolean loadFile(File file, World onlyWorld, boolean warnMissingWorld) {
+        try {
+            YamlConfiguration cfg = YamlConfiguration.loadConfiguration(file);
+            String id = cfg.getString("id", file.getName().replaceFirst("(?i)\\.yml$", ""));
+            if (!PluginIds.isSafeId(id)) {
+                plugin.getLogger().warning("Arena ignorada por ID inválido: " + id);
+                return false;
+            }
+            String name = cfg.getString("name", id);
+            String worldName = cfg.getString("world");
+            if (worldName == null || worldName.isBlank()) {
+                plugin.getLogger().warning("Arena ignorada sin mundo definido: " + id + " (" + file.getName() + ")");
+                return false;
+            }
+            if (onlyWorld != null && !worldName.equals(onlyWorld.getName())) return false;
+            World world = onlyWorld != null ? onlyWorld : Bukkit.getWorld(worldName);
+            if (world == null) {
+                if (warnMissingWorld) {
+                    plugin.getLogger().warning("Arena pendiente hasta que cargue el mundo " + worldName + ": " + id);
+                }
+                return false;
+            }
+            Location pos1 = readLoc(cfg, "pos1", world, false);
+            Location pos2 = readLoc(cfg, "pos2", world, false);
+            Location spawnGroup1 = readLoc(cfg, "spawn-group-1", world, true);
+            Location spawnGroup2 = readLoc(cfg, "spawn-group-2", world, true);
+            Arena arena = new Arena(id, name, world, pos1, pos2, spawnGroup1, spawnGroup2);
+            arenas.put(id.toLowerCase(Locale.ROOT), arena);
+            if (!arena.isComplete()) {
+                plugin.getLogger().warning("Arena incompleta cargada y deshabilitada hasta completarla: " + id);
+            }
+            return true;
+        } catch (Exception e) {
+            plugin.getLogger().warning("Error cargando arena " + file.getName() + ": " + e.getMessage());
+            return false;
+        }
     }
 
     private Location readLoc(YamlConfiguration cfg, String key, World w, boolean includeFacing) {
@@ -74,11 +105,17 @@ public class ArenaManager {
 
     public boolean delete(String id) {
         if (id == null) return false;
-        Arena removed = arenas.remove(id.toLowerCase());
+        Arena removed = arenas.get(id.toLowerCase());
         if (removed == null) return false;
+        if (removed.isInUse()) {
+            plugin.getLogger().warning("No se puede eliminar arena en uso: " + id);
+            return false;
+        }
+        arenas.remove(id.toLowerCase());
         File f = new File(folder, removed.id() + ".yml");
-        if (f.exists()) //noinspection ResultOfMethodCallIgnored
-            f.delete();
+        if (f.exists() && !f.delete()) {
+            plugin.getLogger().warning("No se pudo eliminar el archivo de arena: " + f);
+        }
         return true;
     }
 
@@ -88,14 +125,21 @@ public class ArenaManager {
     public Arena claimRandomFree() {
         List<Arena> free = arenas.values().stream()
                 .filter(a -> a.isComplete() && !a.isInUse())
-                .toList();
+                .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         if (free.isEmpty()) return null;
-        Arena pick = free.get(ThreadLocalRandom.current().nextInt(free.size()));
-        return pick.tryClaim() ? pick : null;
+        Collections.shuffle(free, ThreadLocalRandom.current());
+        for (Arena arena : free) {
+            if (arena.tryClaim()) return arena;
+        }
+        return null;
     }
 
     public void save(Arena arena) throws IOException {
         if (!PluginIds.isSafeId(arena.id())) throw new IllegalArgumentException("ID de arena inválido");
+        ensureFolder();
+        if (!folder.exists() && !folder.mkdirs()) {
+            throw new IOException("No se pudo crear la carpeta de arenas: " + folder);
+        }
         YamlConfiguration cfg = new YamlConfiguration();
         cfg.set("id", arena.id());
         cfg.set("name", arena.displayName());
@@ -121,6 +165,15 @@ public class ArenaManager {
     public void register(Arena arena) {
         if (!PluginIds.isSafeId(arena.id())) throw new IllegalArgumentException("ID de arena inválido");
         arenas.put(arena.id().toLowerCase(), arena);
+    }
+
+    private void ensureFolder() {
+        if (folder == null) {
+            folder = new File(plugin.getDataFolder(), plugin.getConfig().getString("arenas.folder", "arenas"));
+        }
+        if (!folder.exists() && !folder.mkdirs()) {
+            plugin.getLogger().warning("No se pudo crear la carpeta de arenas: " + folder);
+        }
     }
 }
 

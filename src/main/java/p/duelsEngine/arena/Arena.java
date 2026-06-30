@@ -8,6 +8,8 @@ import org.bukkit.World;
  */
 public class Arena {
 
+    private static final int WORLD_LIMIT = 29_999_984;
+
     private final String id;
     private final String displayName;
     private final World world;
@@ -46,7 +48,11 @@ public class Arena {
                 && sameWorld(pos1)
                 && sameWorld(pos2)
                 && sameWorld(spawnGroup1)
-                && sameWorld(spawnGroup2);
+                && sameWorld(spawnGroup2)
+                && validLocation(pos1)
+                && validLocation(pos2)
+                && validLocation(spawnGroup1)
+                && validLocation(spawnGroup2);
     }
 
     public Location center() {
@@ -83,6 +89,13 @@ public class Arena {
 
     private boolean sameWorld(Location loc) {
         return loc != null && loc.getWorld() != null && loc.getWorld().equals(world);
+    }
+
+    private boolean validLocation(Location loc) {
+        if (loc == null || loc.getWorld() == null) return false;
+        if (!Double.isFinite(loc.getX()) || !Double.isFinite(loc.getY()) || !Double.isFinite(loc.getZ())) return false;
+        if (Math.abs(loc.getX()) > WORLD_LIMIT || Math.abs(loc.getZ()) > WORLD_LIMIT) return false;
+        return loc.getY() >= world.getMinHeight() && loc.getY() < world.getMaxHeight();
     }
 }
 

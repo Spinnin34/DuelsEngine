@@ -5,17 +5,21 @@ api-version: '1.21'
 load: POSTWORLD
 author: Karmancos
 description: Sistema profesional de duelos con ELO, arenas dinámicas, matchmaking, parties, kits y cosméticos.
-softdepend: [KarmancosUI]
+softdepend: [KarmancosUI, Multiverse-Core, MultiWorld]
 
 commands:
   duel:
     description: Comando principal de duelos.
     aliases: [duels, d]
-    usage: /duel [accept|deny|cancel|menu] [jugador]
+    usage: /duel [menu|quick|queue|party|accept|deny|cancel] [jugador]
   party:
     description: Gestión de party.
     aliases: [p]
-    usage: /party <create|invite|accept|leave|disband|list>
+    usage: /party <create|invite|accept|kick|giveowner|leave|disband|list>
+  practice:
+    description: Duelos de práctica contra bots sin ELO.
+    aliases: [prac, botduel]
+    usage: /practice [easy|normal|hard] [kit|current|mirror]
   duelsadmin:
     description: Comandos de administración de DuelsEngine.
     aliases: [dadmin]
@@ -29,10 +33,14 @@ permissions:
   duelsengine.party:
     description: Permite crear y gestionar parties.
     default: true
+  duelsengine.kit.customize:
+    description: Permite guardar una organización personal de kits predefinidos.
+    default: true
   duelsengine.admin:
     description: Acceso administrativo total.
     default: op
     children:
       duelsengine.use: true
       duelsengine.party: true
+      duelsengine.kit.customize: true
 

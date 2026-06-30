@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * Cache + repositorio asíncrono para PlayerProfile.
@@ -29,7 +30,8 @@ public class ProfileRepository {
     public ProfileRepository(DuelsEngine plugin, DatabaseManager db) {
         this.plugin = plugin;
         this.db = db;
-        this.executor = Executors.newFixedThreadPool(2, r -> {
+        int threads = db.isSqlite() ? 1 : plugin.getConfig().getInt("database.async-threads", 2);
+        this.executor = Executors.newFixedThreadPool(Math.max(1, threads), r -> {
             Thread t = new Thread(r, "DuelsEngine-DB");
             t.setDaemon(true);
             return t;
@@ -44,7 +46,7 @@ public class ProfileRepository {
         PlayerProfile cached = cache.get(uuid);
         if (cached != null) return CompletableFuture.completedFuture(cached);
         int startElo = plugin.getConfig().getInt("elo.start", 100);
-        return track(CompletableFuture.supplyAsync(() -> db.fromTransaction(s -> {
+        return track(CompletableFuture.supplyAsync(() -> withRetry(() -> db.fromTransaction(s -> {
             PlayerProfile p = s.find(PlayerProfile.class, uuid.toString());
             if (p == null) {
                 p = new PlayerProfile(uuid, name, startElo);
@@ -55,26 +57,26 @@ public class ProfileRepository {
             p.setLastSeen(Instant.now());
             cache.put(uuid, p);
             return p;
-        }), executor), "load profile " + uuid);
+        })), executor), "load profile " + uuid);
     }
 
     public CompletableFuture<Void> save(PlayerProfile profile) {
         return track(CompletableFuture.runAsync(() ->
-                db.inTransaction(s -> s.merge(profile)), executor),
+                withRetryVoid(() -> db.inTransaction(s -> s.merge(profile))), executor),
                 "save profile " + profile.getUuid());
     }
 
     public CompletableFuture<Void> saveRecord(DuelRecord record) {
         return track(CompletableFuture.runAsync(() ->
-                db.inTransaction(s -> s.persist(record)), executor),
+                withRetryVoid(() -> db.inTransaction(s -> s.persist(record))), executor),
                 "save duel record");
     }
 
     public CompletableFuture<List<PlayerProfile>> topByElo(int limit) {
-        return track(CompletableFuture.supplyAsync(() -> db.fromTransaction(s ->
+        return track(CompletableFuture.supplyAsync(() -> withRetry(() -> db.fromTransaction(s ->
                 s.createQuery("from PlayerProfile order by elo desc, rankIndex desc", PlayerProfile.class)
                         .setMaxResults(limit)
-                        .list()), executor),
+                        .list())), executor),
                 "load leaderboard");
     }
 
@@ -95,7 +97,7 @@ public class ProfileRepository {
         }
         executor.shutdown();
         try {
-            if (!executor.awaitTermination(5, TimeUnit.SECONDS)) executor.shutdownNow();
+            if (!executor.awaitTermination(10, TimeUnit.SECONDS)) executor.shutdownNow();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             executor.shutdownNow();
@@ -111,6 +113,52 @@ public class ProfileRepository {
                         + error.getMessage());
             }
         });
+    }
+
+    private void withRetryVoid(Runnable work) {
+        withRetry(() -> {
+            work.run();
+            return null;
+        });
+    }
+
+    private <T> T withRetry(Supplier<T> work) {
+        int attempts = db.isSqlite() ? 5 : 1;
+        long delay = 75L;
+        RuntimeException last = null;
+        for (int attempt = 1; attempt <= attempts; attempt++) {
+            try {
+                return work.get();
+            } catch (RuntimeException e) {
+                if (!isBusyLock(e) || attempt == attempts) throw e;
+                last = e;
+                try {
+                    Thread.sleep(delay);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+                delay *= 2L;
+            }
+        }
+        throw last == null ? new IllegalStateException("DB retry failed without captured exception") : last;
+    }
+
+    private boolean isBusyLock(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            String message = current.getMessage();
+            if (message != null) {
+                String lower = message.toLowerCase();
+                if (lower.contains("sqlite_busy")
+                        || lower.contains("database is locked")
+                        || lower.contains("lockacquisition")) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 }
 

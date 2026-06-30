@@ -26,9 +26,9 @@ public class ChatInput implements Listener {
 
     public static void await(Player player, String prompt, Consumer<String> callback) {
         player.closeInventory();
-        player.sendMessage(Messages.raw("<#5fc8ff>" + prompt));
-        player.sendMessage(Messages.raw("<gray>Escribe <red>cancelar<gray> para abortar."));
-        PENDING.put(player.getUniqueId(), new Pending(callback));
+        Messages.sendRaw(player, "<#5fc8ff>" + prompt);
+        Messages.sendRaw(player, "<gray>Escribe <red>cancelar<gray> para abortar.");
+        PENDING.put(player.getUniqueId(), new Pending(callback, DuelsEngine.getInstance()));
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -37,9 +37,10 @@ public class ChatInput implements Listener {
         if (pending == null) return;
         e.setCancelled(true);
         String text = PlainTextComponentSerializer.plainText().serialize(e.message()).trim();
-        Bukkit.getScheduler().runTask(DuelsEngine.getInstance(), () -> {
+        if (pending.plugin == null || !pending.plugin.isEnabled()) return;
+        Bukkit.getScheduler().runTask(pending.plugin, () -> {
             if (text.equalsIgnoreCase("cancelar") || text.equalsIgnoreCase("cancel")) {
-                e.getPlayer().sendMessage(Messages.raw("<red>Acción cancelada."));
+                Messages.sendRaw(e.getPlayer(), "<red>Acción cancelada.");
                 pending.callback.accept(null);
             } else {
                 pending.callback.accept(text);
@@ -52,6 +53,6 @@ public class ChatInput implements Listener {
         PENDING.remove(e.getPlayer().getUniqueId());
     }
 
-    private record Pending(Consumer<String> callback) {}
+    private record Pending(Consumer<String> callback, DuelsEngine plugin) {}
 }
 

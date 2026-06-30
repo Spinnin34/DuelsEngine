@@ -21,6 +21,7 @@ public final class PlayerSnapshot {
     private final ItemStack[] contents;
     private final ItemStack[] armor;
     private final ItemStack offhand;
+    private final ItemStack cursor;
     private final Location location;
     private final GameMode gameMode;
     private final double health;
@@ -38,6 +39,7 @@ public final class PlayerSnapshot {
         this.contents = cloneArr(p.getInventory().getContents());
         this.armor = cloneArr(p.getInventory().getArmorContents());
         this.offhand = p.getInventory().getItemInOffHand() == null ? null : p.getInventory().getItemInOffHand().clone();
+        this.cursor = isEmpty(p.getItemOnCursor()) ? null : p.getItemOnCursor().clone();
         this.location = p.getLocation().clone();
         this.gameMode = p.getGameMode();
         this.health = p.getHealth();
@@ -63,7 +65,9 @@ public final class PlayerSnapshot {
     }
 
     public void restore(Player p) {
-        // Limpiar antes para evitar duplicaciones
+        if (p == null) return;
+        p.setItemOnCursor(null);
+        p.closeInventory();
         p.getInventory().clear();
         p.getInventory().setArmorContents(new ItemStack[4]);
         p.getActivePotionEffects().forEach(e -> p.removePotionEffect(e.getType()));
@@ -84,11 +88,16 @@ public final class PlayerSnapshot {
         p.getInventory().setContents(contents);
         p.getInventory().setArmorContents(armor);
         if (offhand != null) p.getInventory().setItemInOffHand(offhand);
+        p.setItemOnCursor(cursor == null ? null : cursor.clone());
 
         for (PotionEffect e : effects) p.addPotionEffect(e);
 
         p.teleportAsync(location);
         p.updateInventory();
+    }
+
+    private static boolean isEmpty(ItemStack item) {
+        return item == null || item.getType().isAir();
     }
 
     public Location location() { return location; }
@@ -97,6 +106,7 @@ public final class PlayerSnapshot {
         for (ItemStack i : contents) if (i != null) list.add(i);
         for (ItemStack i : armor) if (i != null) list.add(i);
         if (offhand != null) list.add(offhand);
+        if (cursor != null) list.add(cursor);
         return list;
     }
 }

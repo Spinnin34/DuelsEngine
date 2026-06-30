@@ -1,22 +1,49 @@
 package p.duelsEngine.listeners;
 
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.Event;
+import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockBurnEvent;
+import org.bukkit.event.block.BlockExplodeEvent;
+import org.bukkit.event.block.BlockFadeEvent;
+import org.bukkit.event.block.BlockFromToEvent;
+import org.bukkit.event.block.BlockIgniteEvent;
+import org.bukkit.event.block.BlockPhysicsEvent;
+import org.bukkit.event.block.BlockPistonExtendEvent;
+import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.block.BlockSpreadEvent;
+import org.bukkit.event.block.LeavesDecayEvent;
+import org.bukkit.event.entity.CreatureSpawnEvent;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.entity.EntityPlaceEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.hanging.HangingPlaceEvent;
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerBucketEmptyEvent;
+import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.event.world.WorldLoadEvent;
 import p.duelsEngine.DuelsEngine;
 import p.duelsEngine.duel.Duel;
 import p.duelsEngine.duel.DuelState;
+import p.duelsEngine.practice.PracticeDamageScaler;
 import p.duelsEngine.util.Messages;
 import p.duelsEngine.util.PlayerSnapshot;
 
@@ -43,16 +70,42 @@ public class DuelListener implements Listener {
         if (duel.state() == DuelState.PREPARING || duel.state() == DuelState.COUNTDOWN
                 || duel.state() == DuelState.ENDING || duel.state() == DuelState.FINISHED) {
             e.setCancelled(true);
+            return;
+        }
+        if (e instanceof EntityDamageByEntityEvent) return;
+        if (duel.state() == DuelState.FIGHTING && isFatal(e, p)) {
+            e.setCancelled(true);
+            keepAliveForSpectator(p);
+            handlePlayerElimination(p, duel, p.getKiller());
         }
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPvP(EntityDamageByEntityEvent e) {
+        if (e.getEntity() instanceof Player victim) {
+            var botAttacker = plugin.getPracticeManager().virtualId(e.getDamager());
+            if (botAttacker.isEmpty()
+                    && e.getDamager() instanceof org.bukkit.entity.Projectile projectile
+                    && projectile.getShooter() instanceof org.bukkit.entity.Entity shooter) {
+                botAttacker = plugin.getPracticeManager().virtualId(shooter);
+            }
+            if (botAttacker.isPresent()) {
+                handlePracticeBotAttack(e, victim, botAttacker.get());
+                return;
+            }
+        }
+        var botVictim = plugin.getPracticeManager().virtualId(e.getEntity());
+        if (botVictim.isPresent()) {
+            Player attacker = attackingPlayer(e);
+            if (attacker == null) {
+                e.setCancelled(true);
+                return;
+            }
+            handlePlayerAttackBot(e, attacker, botVictim.get());
+            return;
+        }
         if (!(e.getEntity() instanceof Player victim)) return;
-        Player attacker = null;
-        if (e.getDamager() instanceof Player p) attacker = p;
-        else if (e.getDamager() instanceof org.bukkit.entity.Projectile pr
-                && pr.getShooter() instanceof Player shooter) attacker = shooter;
+        Player attacker = attackingPlayer(e);
         if (attacker == null) return;
         Duel a = plugin.getDuelManager().getDuel(attacker.getUniqueId());
         Duel b = plugin.getDuelManager().getDuel(victim.getUniqueId());
@@ -66,15 +119,126 @@ public class DuelListener implements Listener {
             e.setCancelled(true);
             return;
         }
-        // Friendly fire bloqueado
-        var team = a.teamOf(attacker.getUniqueId());
-        if (team != null && team.contains(victim.getUniqueId())) { e.setCancelled(true); return; }
+        // Friendly fire bloqueado, excepto en party FFA.
+        if (!a.mode().isFreeForAll()) {
+            var team = a.teamOf(attacker.getUniqueId());
+            if (team != null && team.contains(victim.getUniqueId())) { e.setCancelled(true); return; }
+        }
 
         // Tracking de stats sólo cuando la pelea está activa.
         if (a.state() == DuelState.FIGHTING) {
-            a.stats().registerHit(attacker.getUniqueId(), victim.getUniqueId(), e.getFinalDamage());
+            a.stats().registerHit(attacker.getUniqueId(), victim.getUniqueId(),
+                    e.getFinalDamage(), isCritical(attacker, e));
+            if (isFatal(e, victim)) {
+                e.setCancelled(true);
+                keepAliveForSpectator(victim);
+                handlePlayerElimination(victim, a, attacker);
+            }
             plugin.getDuelManager().scoreboard().update(a);
         }
+    }
+
+    private void handlePracticeBotAttack(EntityDamageByEntityEvent event, Player victim, UUID botId) {
+        Duel duel = plugin.getDuelManager().getDuel(victim.getUniqueId());
+        if (duel == null || !duel.contains(botId) || duel.spectators().contains(victim.getUniqueId())) {
+            event.setCancelled(true);
+            return;
+        }
+        if (duel.state() != DuelState.FIGHTING || !duel.alive().contains(botId)) {
+            event.setCancelled(true);
+            return;
+        }
+
+        var planned = plugin.getPracticeManager().plannedAttack(event.getDamager());
+        if (planned.isEmpty()) {
+            if (!(event.getDamager() instanceof org.bukkit.entity.Projectile)) {
+                event.setCancelled(true);
+                return;
+            }
+        } else {
+            event.setDamage(planned.get().damage());
+        }
+        boolean critical = planned.map(p.duelsEngine.practice.PracticeManager.PlannedAttack::critical).orElse(false);
+        if (critical && event.getDamager() instanceof LivingEntity living) {
+            plugin.getPracticeManager().playCritical(living);
+        }
+        double finalDamage = event.getFinalDamage();
+        duel.stats().registerHit(botId, victim.getUniqueId(), finalDamage, critical);
+
+        if (isFatal(event, victim)) {
+            event.setCancelled(true);
+            keepAliveForSpectator(victim);
+            duel.stats().registerKill(botId);
+            if (!duel.isFirstBloodDone()) {
+                duel.markFirstBlood();
+                announceFirstBlood(duel, duel.participantName(botId), victim.getName());
+            }
+            plugin.getDuelManager().onPlayerDown(victim.getUniqueId());
+        }
+        plugin.getDuelManager().scoreboard().update(duel);
+    }
+
+    private Player attackingPlayer(EntityDamageByEntityEvent event) {
+        if (event.getDamager() instanceof Player player) return player;
+        if (event.getDamager() instanceof org.bukkit.entity.Projectile projectile
+                && projectile.getShooter() instanceof Player shooter) {
+            return shooter;
+        }
+        return null;
+    }
+
+    private void handlePlayerAttackBot(EntityDamageByEntityEvent event, Player attacker, UUID botId) {
+        Duel duel = plugin.getDuelManager().getDuel(attacker.getUniqueId());
+        if (duel == null || !duel.contains(botId) || duel.spectators().contains(attacker.getUniqueId())) {
+            event.setCancelled(true);
+            return;
+        }
+        if (duel.state() != DuelState.FIGHTING || !duel.alive().contains(botId)) {
+            event.setCancelled(true);
+            return;
+        }
+        if (!(event.getEntity() instanceof LivingEntity botEntity)) {
+            event.setCancelled(true);
+            return;
+        }
+
+        boolean critical = isCritical(attacker, event);
+        double originalFinalDamage = event.getFinalDamage();
+        double desiredFinalDamage = plugin.getPracticeManager().adjustIncomingDamage(
+                botId, attacker, originalFinalDamage);
+        event.setDamage(PracticeDamageScaler.scaledBaseDamage(
+                event.getDamage(), originalFinalDamage, desiredFinalDamage));
+        double finalDamage = event.getFinalDamage();
+        event.setCancelled(true);
+        duel.stats().registerHit(attacker.getUniqueId(), botId, finalDamage, critical);
+        boolean sprintHit = event.getDamager() instanceof Player && attacker.isSprinting() && !critical;
+        int knockbackLevel = event.getDamager() instanceof Player ? knockbackLevel(attacker) : 0;
+
+        if (finalDamage >= botEntity.getHealth() + botEntity.getAbsorptionAmount()) {
+            if (plugin.getPracticeManager().tryPopTotem(botId, finalDamage)) {
+                plugin.getPracticeManager().applyIncomingKnockback(botId, event.getDamager(), sprintHit, knockbackLevel);
+                plugin.getDuelManager().scoreboard().update(duel);
+                return;
+            }
+            duel.stats().registerKill(attacker.getUniqueId());
+            if (!duel.isFirstBloodDone()) {
+                duel.markFirstBlood();
+                announceFirstBlood(duel, attacker.getName(), duel.participantName(botId));
+            }
+            plugin.getPracticeManager().defeatBot(botId);
+        } else {
+            plugin.getPracticeManager().applyIncomingDamage(botId, finalDamage);
+            plugin.getPracticeManager().applyIncomingKnockback(botId, event.getDamager(), sprintHit, knockbackLevel);
+        }
+        plugin.getDuelManager().scoreboard().update(duel);
+    }
+
+    private int knockbackLevel(Player attacker) {
+        return attacker.getInventory().getItemInMainHand().getEnchantments().entrySet().stream()
+                .filter(entry -> entry.getKey().key().value().contains("knockback"))
+                .mapToInt(java.util.Map.Entry::getValue)
+                .max()
+                .orElse(0);
     }
 
     @EventHandler
@@ -87,13 +251,10 @@ public class DuelListener implements Listener {
         e.setKeepInventory(true);
         e.setKeepLevel(true);
 
-        // Kill effect del killer (si lo hay)
-        Player killer = p.getKiller();
-        if (killer != null && plugin.getCosmeticsManager() != null) {
-            plugin.getCosmeticsManager().playKillEffect(killer, p.getLocation());
-        }
-
-        plugin.getDuelManager().onPlayerDown(p.getUniqueId());
+        handlePlayerElimination(p, duel, p.getKiller());
+        org.bukkit.Bukkit.getScheduler().runTask(plugin, () -> {
+            if (p.isOnline()) p.spigot().respawn();
+        });
     }
 
     @EventHandler
@@ -122,6 +283,29 @@ public class DuelListener implements Listener {
         if (d.state() != DuelState.FIGHTING) e.setCancelled(true);
     }
 
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onMove(PlayerMoveEvent e) {
+        if (sameBlock(e.getFrom(), e.getTo())) return;
+        Duel duel = plugin.getDuelManager().getDuel(e.getPlayer().getUniqueId());
+        if (duel == null || duel.state() == DuelState.FINISHED) return;
+        if (duel.arena().contains(e.getTo())) return;
+        e.setCancelled(true);
+        if (!duel.arena().contains(e.getFrom())) {
+            org.bukkit.Location fallback = safeArenaFallback(duel, e.getPlayer().getUniqueId());
+            if (fallback != null) e.getPlayer().teleportAsync(fallback);
+        }
+        e.getPlayer().sendActionBar(Messages.raw("<red>No puedes salir de la arena."));
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onTeleport(PlayerTeleportEvent e) {
+        Duel duel = plugin.getDuelManager().getDuel(e.getPlayer().getUniqueId());
+        if (duel == null || duel.state() == DuelState.FINISHED) return;
+        if (duel.arena().contains(e.getTo())) return;
+        e.setCancelled(true);
+        e.getPlayer().sendActionBar(Messages.raw("<red>No puedes salir de la arena."));
+    }
+
     @EventHandler(ignoreCancelled = true)
     public void onCommand(PlayerCommandPreprocessEvent e) {
         if (!plugin.getDuelManager().isInDuel(e.getPlayer().getUniqueId())) return;
@@ -129,31 +313,206 @@ public class DuelListener implements Listener {
         String cmd = e.getMessage().toLowerCase().split(" ")[0];
         if (cmd.startsWith("/duel") || cmd.startsWith("/d ") || cmd.equals("/d")) return;
         e.setCancelled(true);
-        e.getPlayer().sendMessage("§cNo puedes usar comandos durante un duelo.");
+        Messages.sendRaw(e.getPlayer(), "&cNo puedes usar comandos durante un duelo.");
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onBreak(BlockBreakEvent e) {
         Duel d = plugin.getDuelManager().getDuel(e.getPlayer().getUniqueId());
         if (d == null) return;
-        if (d.spectators().contains(e.getPlayer().getUniqueId())) { e.setCancelled(true); return; }
-        d.blockSnapshot().recordIfAbsent(e.getBlock());
+        e.setCancelled(true);
         e.setDropItems(false);
         e.setExpToDrop(0);
+        if (!d.spectators().contains(e.getPlayer().getUniqueId())) {
+            e.getPlayer().sendActionBar(Messages.raw("<red>No puedes romper bloques durante el duelo."));
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPlace(BlockPlaceEvent e) {
         Duel d = plugin.getDuelManager().getDuel(e.getPlayer().getUniqueId());
         if (d == null) return;
-        if (d.spectators().contains(e.getPlayer().getUniqueId())) { e.setCancelled(true); return; }
-        d.blockSnapshot().recordIfAbsent(e.getBlockPlaced());
+        e.setCancelled(true);
+        if (!d.spectators().contains(e.getPlayer().getUniqueId())) {
+            e.getPlayer().sendActionBar(Messages.raw("<red>No puedes colocar bloques durante el duelo."));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onInteractBlock(PlayerInteractEvent e) {
+        Duel d = plugin.getDuelManager().getDuel(e.getPlayer().getUniqueId());
+        if (d == null || d.state() == DuelState.FINISHED) return;
+        if (e.getAction() == Action.PHYSICAL) {
+            e.setCancelled(true);
+            return;
+        }
+        if (e.getAction() != Action.RIGHT_CLICK_BLOCK || e.getClickedBlock() == null) return;
+        if (!d.arena().contains(e.getClickedBlock().getLocation())) return;
+        e.setUseInteractedBlock(Event.Result.DENY);
+        e.setUseItemInHand(Event.Result.ALLOW);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onEntityPlace(EntityPlaceEvent e) {
+        Player player = e.getPlayer();
+        if (player == null) return;
+        Duel d = plugin.getDuelManager().getDuel(player.getUniqueId());
+        if (d == null || d.state() == DuelState.FINISHED) return;
+        if (!d.arena().contains(e.getEntity().getLocation())) return;
+        if (isAllowedCombatPlacement(e.getEntity().getType())) return;
+        e.setCancelled(true);
+        if (!d.spectators().contains(player.getUniqueId())) {
+            player.sendActionBar(Messages.raw("<red>No puedes colocar entidades durante el duelo."));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onHangingPlace(HangingPlaceEvent e) {
+        Player player = e.getPlayer();
+        if (player == null) return;
+        Duel d = plugin.getDuelManager().getDuel(player.getUniqueId());
+        if (d == null || d.state() == DuelState.FINISHED) return;
+        if (!d.arena().contains(e.getEntity().getLocation())) return;
+        e.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onArmorStandManipulate(PlayerArmorStandManipulateEvent e) {
+        Duel d = plugin.getDuelManager().getDuel(e.getPlayer().getUniqueId());
+        if (d == null || d.state() == DuelState.FINISHED) return;
+        if (!d.arena().contains(e.getRightClicked().getLocation())) return;
+        e.setCancelled(true);
+    }
+
+    private boolean isAllowedCombatPlacement(EntityType type) {
+        return type == EntityType.END_CRYSTAL;
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBucketEmpty(PlayerBucketEmptyEvent e) {
+        Duel d = plugin.getDuelManager().getDuel(e.getPlayer().getUniqueId());
+        if (d == null) return;
+        e.setCancelled(true);
+        if (!d.spectators().contains(e.getPlayer().getUniqueId())) {
+            e.getPlayer().sendActionBar(Messages.raw("<red>No puedes colocar fluidos durante el duelo."));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBucketFill(PlayerBucketFillEvent e) {
+        Duel d = plugin.getDuelManager().getDuel(e.getPlayer().getUniqueId());
+        if (d == null) return;
+        e.setCancelled(true);
+        if (!d.spectators().contains(e.getPlayer().getUniqueId())) {
+            e.getPlayer().sendActionBar(Messages.raw("<red>No puedes modificar bloques durante el duelo."));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onCreatureSpawn(CreatureSpawnEvent e) {
+        if (!plugin.getConfig().getBoolean("arenas.prevent-mob-spawns", true)) return;
+        if (!(e.getEntity() instanceof org.bukkit.entity.Mob)) return;
+        if (plugin.getPracticeManager() != null && plugin.getPracticeManager().isSpawningPracticeBot()) return;
+        if (isInsideAnyArena(e.getLocation())) e.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBlockPhysics(BlockPhysicsEvent e) {
+        if (shouldFreezeArenaBlock(e.getBlock().getLocation())) e.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onLeavesDecay(LeavesDecayEvent e) {
+        if (shouldFreezeArenaBlock(e.getBlock().getLocation())) e.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBlockBurn(BlockBurnEvent e) {
+        if (shouldFreezeArenaBlock(e.getBlock().getLocation())) e.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBlockIgnite(BlockIgniteEvent e) {
+        if (shouldFreezeArenaBlock(e.getBlock().getLocation())) e.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBlockFade(BlockFadeEvent e) {
+        if (shouldFreezeArenaBlock(e.getBlock().getLocation())) e.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBlockSpread(BlockSpreadEvent e) {
+        if (shouldFreezeArenaBlock(e.getBlock().getLocation())
+                || shouldFreezeArenaBlock(e.getSource().getLocation())) {
+            e.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBlockFromTo(BlockFromToEvent e) {
+        if (shouldFreezeArenaBlock(e.getBlock().getLocation())
+                || shouldFreezeArenaBlock(e.getToBlock().getLocation())) {
+            e.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onEntityChangeBlock(EntityChangeBlockEvent e) {
+        if (!shouldFreezeArenaBlock(e.getBlock().getLocation())) return;
+        e.setCancelled(true);
+        if (e.getEntity() instanceof org.bukkit.entity.FallingBlock) e.getEntity().remove();
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onEntityExplode(EntityExplodeEvent e) {
+        if (!plugin.getConfig().getBoolean("arenas.prevent-block-physics", true)) return;
+        if (isInsideAnyArena(e.getLocation())) {
+            e.blockList().clear();
+            e.setYield(0f);
+            return;
+        }
+        int before = e.blockList().size();
+        e.blockList().removeIf(block -> isInsideAnyArena(block.getLocation()));
+        if (e.blockList().size() != before) e.setYield(0f);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBlockExplode(BlockExplodeEvent e) {
+        if (!plugin.getConfig().getBoolean("arenas.prevent-block-physics", true)) return;
+        if (isInsideAnyArena(e.getBlock().getLocation())) {
+            e.blockList().clear();
+            e.setYield(0f);
+            return;
+        }
+        int before = e.blockList().size();
+        e.blockList().removeIf(block -> isInsideAnyArena(block.getLocation()));
+        if (e.blockList().size() != before) e.setYield(0f);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPistonExtend(BlockPistonExtendEvent e) {
+        if (!plugin.getConfig().getBoolean("arenas.prevent-block-physics", true)) return;
+        if (isInsideAnyArena(e.getBlock().getLocation())
+                || e.getBlocks().stream().anyMatch(block -> isInsideAnyArena(block.getLocation()))) {
+            e.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPistonRetract(BlockPistonRetractEvent e) {
+        if (!plugin.getConfig().getBoolean("arenas.prevent-block-physics", true)) return;
+        if (isInsideAnyArena(e.getBlock().getLocation())
+                || e.getBlocks().stream().anyMatch(block -> isInsideAnyArena(block.getLocation()))) {
+            e.setCancelled(true);
+        }
     }
 
     @EventHandler
     public void onJoin(PlayerJoinEvent e) {
         Player p = e.getPlayer();
         plugin.getProfileRepository().loadOrCreate(p.getUniqueId(), p.getName());
+        if (plugin.getDuelManager().restorePending(p)) return;
         PlayerSnapshot snap = plugin.getDuelManager().consumePendingRestore(p.getUniqueId());
         if (snap != null) snap.restore(p);
     }
@@ -165,27 +524,116 @@ public class DuelListener implements Listener {
         if (d != null && d.state() == DuelState.FIGHTING) {
             // Penalización: cuenta como derrota inmediata.
             plugin.getDuelManager().onPlayerDown(p.getUniqueId());
+            plugin.getDuelManager().queuePendingRestore(p.getUniqueId());
         } else if (d != null) {
+            plugin.getDuelManager().queuePendingRestore(p.getUniqueId());
             plugin.getDuelManager().abort(d, "un jugador se ha desconectado.");
         }
         plugin.getMatchmakingManager().leave(p.getUniqueId());
         plugin.getProfileRepository().unload(p.getUniqueId());
     }
 
+    @EventHandler
+    public void onWorldLoad(WorldLoadEvent e) {
+        int loaded = plugin.getArenaManager().loadForWorld(e.getWorld());
+        if (loaded > 0) {
+            plugin.getLogger().info("Arenas cargadas al aparecer el mundo "
+                    + e.getWorld().getName() + ": +" + loaded);
+        }
+    }
+
     @SuppressWarnings("unused")
     private boolean owns(UUID uuid, Duel d) { return d.allParticipants().contains(uuid); }
 
+    private boolean isCritical(Player attacker, EntityDamageByEntityEvent e) {
+        return e.getDamager() instanceof Player
+                && attacker.getFallDistance() > 0.0f
+                && !attacker.isOnGround()
+                && !attacker.isInsideVehicle()
+                && !attacker.isSprinting()
+                && !attacker.hasPotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS);
+    }
+
+    private boolean sameBlock(org.bukkit.Location from, org.bukkit.Location to) {
+        if (from == null || to == null || from.getWorld() == null || to.getWorld() == null) return false;
+        return from.getWorld().equals(to.getWorld())
+                && from.getBlockX() == to.getBlockX()
+                && from.getBlockY() == to.getBlockY()
+                && from.getBlockZ() == to.getBlockZ();
+    }
+
+    private org.bukkit.Location safeArenaFallback(Duel duel, UUID uuid) {
+        if (duel.spectators().contains(uuid)) return duel.arena().center();
+        if (duel.mode().isFreeForAll()) return duel.arena().center();
+        if (duel.teamA().contains(uuid)) return duel.arena().spawnGroup1();
+        if (duel.teamB().contains(uuid)) return duel.arena().spawnGroup2();
+        return duel.arena().center();
+    }
+
+    private boolean isInsideAnyArena(org.bukkit.Location location) {
+        return plugin.getArenaManager().all().stream()
+                .filter(p.duelsEngine.arena.Arena::isComplete)
+                .anyMatch(arena -> arena.contains(location));
+    }
+
+    private boolean shouldFreezeArenaBlock(org.bukkit.Location location) {
+        return plugin.getConfig().getBoolean("arenas.prevent-block-physics", true)
+                && isInsideAnyArena(location);
+    }
+
+    private boolean isFatal(EntityDamageEvent event, Player player) {
+        return event.getFinalDamage() >= player.getHealth() + player.getAbsorptionAmount();
+    }
+
+    private void keepAliveForSpectator(Player player) {
+        player.setFireTicks(0);
+        player.setFallDistance(0);
+        if (player.getHealth() <= 0.0) player.setHealth(1.0);
+        player.setAbsorptionAmount(0.0);
+    }
+
+    private void handlePlayerElimination(Player victim, Duel duel, Player killer) {
+        UUID victimId = victim.getUniqueId();
+        if (duel.state() != DuelState.FIGHTING || !duel.alive().contains(victimId)) return;
+
+        Player validKiller = validKiller(duel, victim, killer);
+        if (validKiller != null) {
+            duel.stats().registerKill(validKiller.getUniqueId());
+            if (!duel.isFirstBloodDone()) {
+                duel.markFirstBlood();
+                announceFirstBlood(duel, validKiller, victim);
+            }
+            if (plugin.getCosmeticsManager() != null) {
+                plugin.getCosmeticsManager().playKillEffect(validKiller, victim.getLocation());
+            }
+        }
+
+        plugin.getDuelManager().onPlayerDown(victimId);
+    }
+
+    private Player validKiller(Duel duel, Player victim, Player killer) {
+        if (killer == null || killer.equals(victim)) return null;
+        Duel killerDuel = plugin.getDuelManager().getDuel(killer.getUniqueId());
+        if (killerDuel == null || !killerDuel.id().equals(duel.id())) return null;
+        if (duel.spectators().contains(killer.getUniqueId())) return null;
+        return killer;
+    }
+
     /** Anuncia "FIRST BLOOD" a todos los participantes y espectadores. */
     private void announceFirstBlood(Duel duel, Player killer, Player victim) {
+        announceFirstBlood(duel, killer.getName(), victim.getName());
+    }
+
+    private void announceFirstBlood(Duel duel, String killerName, String victimName) {
         java.util.Set<UUID> all = new java.util.HashSet<>(duel.allParticipants());
         all.addAll(duel.spectators());
         for (UUID u : all) {
             Player viewer = org.bukkit.Bukkit.getPlayer(u);
             if (viewer == null) continue;
             viewer.showTitle(net.kyori.adventure.title.Title.title(
-                    Messages.raw("<dark_red><b>⚔ FIRST BLOOD ⚔"),
+                    Messages.raw("<dark_red><b>FIRST BLOOD"),
                     Messages.raw(
-                            "<red>" + killer.getName() + " <gray>eliminó a <white>" + victim.getName()),
+                            "<red>" + killerName + " <gray>eliminó a <white>" + victimName),
                     net.kyori.adventure.title.Title.Times.times(
                             java.time.Duration.ofMillis(150),
                             java.time.Duration.ofMillis(2000),

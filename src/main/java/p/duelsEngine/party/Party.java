@@ -5,7 +5,7 @@ import java.util.Set;
 import java.util.UUID;
 
 public class Party {
-    private final UUID leader;
+    private UUID leader;
     private final Set<UUID> members = new LinkedHashSet<>();
     private final long createdAt = System.currentTimeMillis();
 
@@ -15,6 +15,7 @@ public class Party {
     }
 
     public UUID leader() { return leader; }
+    public void setLeader(UUID leader) { this.leader = leader; }
     public Set<UUID> members() { return members; }
     public long createdAt() { return createdAt; }
     public int size() { return members.size(); }

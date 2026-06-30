@@ -9,8 +9,10 @@ import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.scheduler.BukkitTask;
 import p.duelsEngine.DuelsEngine;
+import p.duelsEngine.util.ItemBuilder;
 import p.duelsEngine.util.Messages;
 
 import java.util.HashMap;
@@ -59,6 +61,16 @@ public abstract class Menu implements InventoryHolder {
 
     public void set(int slot, ItemStack item, ClickAction action) {
         if (slot < 0 || slot >= inventory.getSize()) return;
+        if (item == null) {
+            inventory.clear(slot);
+            actions.remove(slot);
+            return;
+        }
+        ItemMeta m = item.getItemMeta();
+        if (m != null) {
+            ItemBuilder.hideUiDetails(m);
+            item.setItemMeta(m);
+        }
         inventory.setItem(slot, item);
         if (action != null) actions.put(slot, action);
         else actions.remove(slot);

@@ -10,7 +10,9 @@ database:
   name: duelsengine
   user: root
   password: ""
+  # MySQL puede usar varios hilos/conexiones. SQLite se fuerza internamente a 1 para evitar SQLITE_BUSY.
   pool-size: 10
+  async-threads: 2
   show-sql: false
 
 matchmaking:
@@ -20,6 +22,8 @@ matchmaking:
   range-step: 50
   range-step-seconds: 5
   max-range: 1000
+  # Tras N segundos, empareja igualmente a jugadores compatibles aunque el ELO no encaje. 0 desactiva.
+  force-match-after-seconds: 45
   # Tiempo máximo en cola (segundos) antes de cancelar
   timeout-seconds: 120
   # Expulsar de la cola si no se mueve durante N segundos. 0 desactiva.
@@ -34,7 +38,17 @@ duel:
   # Distancia mínima de spawn entre equipos
   spawn-protection-ticks: 40
   # ELO base ganado/perdido (modulado por diferencia de ELO)
-  base-elo-change: 25
+  base-elo-change: 30
+  # Multiplicador global de ELO para que subir de rango no sea tan lento.
+  elo-multiplier: 1.35
+  # ELO mínimo que cambia en una partida ranked con ganador.
+  min-elo-change: 3
+  # Bonus individual para ganadores en modos por equipos. Ej: en dúos, quien hace 2 kills gana +6 extra.
+  elo-kill-bonus: 3
+  # Límite del bonus individual por kills en una misma partida.
+  max-kill-elo-bonus: 12
+  # Tiempo que permanece el resumen final en la action bar.
+  summary-actionbar-seconds: 10
 
 elo:
   # ELO inicial del jugador
@@ -55,6 +69,10 @@ elo:
 arenas:
   # Carpeta donde se guardan las definiciones
   folder: arenas
+  # Evita que aparezcan mobs dentro de arenas completas y limpia los existentes al iniciar un duelo.
+  prevent-mob-spawns: true
+  # Congela físicas destructivas dentro de arenas: fuego, hojas, gravedad, fluidos, pistones y explosiones.
+  prevent-block-physics: true
   # Restaurar bloques colocados/rotos durante la partida
   restore-blocks: true
   # Eliminar entidades de items/proyectiles tras la partida
@@ -66,8 +84,19 @@ party:
   # Las partidas de party NO suman ELO (requisito del usuario)
   affects-elo: false
 
+practice:
+  enabled: true
+  bot-name-prefix: "Bot"
+  # Sistema propio: avatar humanoide con cabeza/equipo de jugador, sin Citizens.
+  use-player-avatar: true
+  # Vida base de los bots. Hard recibe un pequeño bonus desde el código.
+  base-health: 20.0
+  # El bot se elimina si queda fuera de la arena para evitar entidades perdidas.
+  leash-to-arena: true
+
 kits:
   folder: kits
+  personal-folder: kit-layouts
   # Tipos disponibles en el menú: PREDEFINED, CURRENT, MIRROR
   enabled-types: [PREDEFINED, CURRENT, MIRROR]
 
@@ -80,9 +109,8 @@ cosmetics:
 #  Experiencia de usuario / comodidad
 # =====================================================
 ux:
-  # Brújula‑menú en el slot indicado al entrar al servidor.
-  hotbar-compass: true
-  hotbar-compass-slot: 8
+  # El menú se abre siempre por comando: /duel, /duels o /d.
+  hotbar-compass: false
   # Tras un duelo ranked, vuelve a poner al jugador en cola automáticamente.
   auto-requeue: false
   # Mensajes de chat clicables para aceptar/rechazar duelos.

@@ -18,6 +18,8 @@ import p.duelsEngine.listeners.DuelListener;
 import p.duelsEngine.listeners.JoinExperience;
 import p.duelsEngine.matchmaking.MatchmakingManager;
 import p.duelsEngine.party.PartyManager;
+import p.duelsEngine.practice.PracticeCommand;
+import p.duelsEngine.practice.PracticeManager;
 import p.duelsEngine.ui.MenuListener;
 
 import java.io.File;
@@ -34,6 +36,7 @@ public final class DuelsEngine extends JavaPlugin {
     private DuelManager duelManager;
     private MatchmakingManager matchmakingManager;
     private PartyManager partyManager;
+    private PracticeManager practiceManager;
     private CosmeticsManager cosmeticsManager;
     private p.duelsEngine.duel.MatchHistory matchHistory;
     private p.duelsEngine.ui.EnemyHealthBar enemyHealthBar;
@@ -67,6 +70,7 @@ public final class DuelsEngine extends JavaPlugin {
         this.duelManager = new DuelManager(this);
         this.matchmakingManager = new MatchmakingManager(this); this.matchmakingManager.start();
         this.partyManager = new PartyManager(this);
+        this.practiceManager = new PracticeManager(this); this.practiceManager.start();
         this.cosmeticsManager = new CosmeticsManager(this); this.cosmeticsManager.start();
         this.matchHistory = new p.duelsEngine.duel.MatchHistory(
                 getConfig().getInt("duel.match-history-size", 20));
@@ -74,6 +78,7 @@ public final class DuelsEngine extends JavaPlugin {
         this.api = new DuelsAPI(this);
 
         getServer().getPluginManager().registerEvents(new DuelListener(this), this);
+        getServer().getPluginManager().registerEvents(practiceManager, this);
         getServer().getPluginManager().registerEvents(new JoinExperience(this), this);
         getServer().getPluginManager().registerEvents(new MenuListener(), this);
         getServer().getPluginManager().registerEvents(cosmeticsManager, this);
@@ -82,7 +87,12 @@ public final class DuelsEngine extends JavaPlugin {
         DuelCommand duelCmd = new DuelCommand(this);
         getCommand("duel").setExecutor(duelCmd);
         getCommand("duel").setTabCompleter(duelCmd);
-        getCommand("party").setExecutor(new PartyCommand(this));
+        PartyCommand partyCmd = new PartyCommand(this);
+        getCommand("party").setExecutor(partyCmd);
+        getCommand("party").setTabCompleter(partyCmd);
+        PracticeCommand practiceCmd = new PracticeCommand(this);
+        getCommand("practice").setExecutor(practiceCmd);
+        getCommand("practice").setTabCompleter(practiceCmd);
         AdminCommand adminCmd = new AdminCommand(this);
         getCommand("duelsadmin").setExecutor(adminCmd);
         getCommand("duelsadmin").setTabCompleter(adminCmd);
@@ -90,8 +100,24 @@ public final class DuelsEngine extends JavaPlugin {
         getServer().getOnlinePlayers().forEach(p ->
                 profileRepository.loadOrCreate(p.getUniqueId(), p.getName()));
 
+        scheduleArenaReloadsAfterWorldLoad();
         printBanner();
         getLogger().info("DuelsEngine habilitado correctamente.");
+    }
+
+    private void scheduleArenaReloadsAfterWorldLoad() {
+        int[] delays = {20, 100, 200};
+        for (int delay : delays) {
+            getServer().getScheduler().runTaskLater(this, () -> {
+                if (duelManager != null && !duelManager.activeDuels().isEmpty()) return;
+                int before = arenaManager.all().size();
+                arenaManager.load();
+                int after = arenaManager.all().size();
+                if (after != before) {
+                    getLogger().info("Arenas recargadas tras cargar mundos: " + before + " -> " + after);
+                }
+            }, delay);
+        }
     }
 
     private void printBanner() {
@@ -116,6 +142,7 @@ public final class DuelsEngine extends JavaPlugin {
             }
         }
         if (matchmakingManager != null) matchmakingManager.stop();
+        if (practiceManager != null) practiceManager.stop();
         if (enemyHealthBar != null) enemyHealthBar.stop();
         if (cosmeticsManager != null) cosmeticsManager.stop();
         if (profileRepository != null) {
@@ -151,6 +178,7 @@ public final class DuelsEngine extends JavaPlugin {
     public DuelManager getDuelManager() { return duelManager; }
     public MatchmakingManager getMatchmakingManager() { return matchmakingManager; }
     public PartyManager getPartyManager() { return partyManager; }
+    public PracticeManager getPracticeManager() { return practiceManager; }
     public CosmeticsManager getCosmeticsManager() { return cosmeticsManager; }
     public p.duelsEngine.duel.MatchHistory getMatchHistory() { return matchHistory; }
     public p.duelsEngine.ui.EnemyHealthBar getEnemyHealthBar() { return enemyHealthBar; }

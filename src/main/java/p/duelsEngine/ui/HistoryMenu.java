@@ -60,7 +60,7 @@ public class HistoryMenu extends PaginatedMenu<MatchHistory.Entry> {
         long wins = all.stream().filter(MatchHistory.Entry::won).count();
         long losses = all.stream().filter(e -> !e.won() && !e.draw()).count();
         long draws = all.stream().filter(MatchHistory.Entry::draw).count();
-        int eloNet = all.stream().mapToInt(e -> e.won() ? e.eloDelta() : (e.draw() ? 0 : -Math.abs(e.eloDelta()))).sum();
+        int eloNet = all.stream().mapToInt(e -> e.draw() ? 0 : e.eloDelta()).sum();
 
         set(49, new ItemBuilder(Material.NETHER_STAR)
                 .name("<#ffd700><b>Resumen reciente</b>")

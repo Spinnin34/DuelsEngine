@@ -94,15 +94,15 @@ public class KitEditorMenu implements org.bukkit.inventory.InventoryHolder {
                     Sounds.click(p);
                     ChatInput.await(p, "Escribe el nuevo nombre del kit (admite & y MiniMessage)", text -> {
                         if (text == null) { open(p); return; }
-                        try { plugin.getKitManager().rename(kit, text); p.sendMessage("§aRenombrado."); }
-                        catch (Exception ex) { p.sendMessage("§cError: " + ex.getMessage()); }
+                        try { plugin.getKitManager().rename(kit, text); Messages.sendRaw(p, "&aRenombrado."); }
+                        catch (Exception ex) { Messages.sendRaw(p, "&cError: " + ex.getMessage()); }
                         new KitEditorMenu(plugin, plugin.getKitManager().get(kit.id())).open(p);
                     });
                 }
                 case 48 -> {
                     Sounds.click(p);
                     plugin.getKitManager().get(kit.id()).apply(p);
-                    p.sendMessage("§aTe has equipado el kit §f" + kit.id());
+                    Messages.sendRaw(p, "&aTe has equipado el kit &f" + kit.id());
                 }
                 case 49 -> {
                     Sounds.success(p);
@@ -140,9 +140,9 @@ public class KitEditorMenu implements org.bukkit.inventory.InventoryHolder {
 
         try {
             plugin.getKitManager().saveContents(kit, contents, armor, offhand);
-            p.sendMessage("§aKit §f" + kit.id() + " §aguardado.");
+            Messages.sendRaw(p, "&aKit &f" + kit.id() + " &aguardado.");
         } catch (Exception ex) {
-            p.sendMessage("§cError al guardar: " + ex.getMessage());
+            Messages.sendRaw(p, "&cError al guardar: " + ex.getMessage());
         }
         p.closeInventory();
         if (back) new KitManagementMenu(plugin).open(p);

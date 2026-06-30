@@ -23,10 +23,12 @@ public class StatsMenu extends Menu {
         Rank rank = plugin().getRankManager().rankOf(prof);
         int total = prof.getWins() + prof.getLosses() + prof.getDraws();
         double wr = total == 0 ? 0 : (prof.getWins() * 100.0 / total);
+        boolean isMaxRank = prof.getRankIndex() >= plugin().getRankManager().ranks().size() - 1;
+        String thresholdText = isMaxRank ? "<gold>RANGO MÁXIMO" : "<yellow>" + plugin().getRankManager().threshold();
         set(11, new ItemBuilder(Material.PLAYER_HEAD).name("<#ff5cab>" + viewer.getName())
                 .lore("<gray>Rango: " + rank.displayName(),
                       "<gray>ELO: <yellow>" + prof.getElo(),
-                      "<gray>Umbral siguiente: <yellow>" + plugin().getRankManager().threshold()).build());
+                      "<gray>Umbral siguiente: " + thresholdText).build());
         set(13, new ItemBuilder(Material.DIAMOND).name("<#5fc8ff>Estadísticas")
                 .lore("<gray>Victorias: <green>" + prof.getWins(),
                       "<gray>Derrotas: <red>" + prof.getLosses(),

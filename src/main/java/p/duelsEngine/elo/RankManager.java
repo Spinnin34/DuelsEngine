@@ -56,7 +56,8 @@ public class RankManager {
     public boolean applyEloDelta(PlayerProfile profile, int delta) {
         int newElo = profile.getElo() + delta;
         boolean rankUp = false;
-        while (newElo >= threshold && profile.getRankIndex() < ranks.size() - 1) {
+        int maxIterations = ranks.size();
+        while (newElo >= threshold && profile.getRankIndex() < ranks.size() - 1 && maxIterations-- > 0) {
             profile.setRankIndex(profile.getRankIndex() + 1);
             newElo = resetTo;
             rankUp = true;

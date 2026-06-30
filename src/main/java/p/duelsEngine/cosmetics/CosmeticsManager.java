@@ -62,7 +62,8 @@ public class CosmeticsManager implements Listener {
             if (p == null) continue;
             PlayerProfile prof = plugin.getProfileRepository().getCached(u);
             WinEffect we = prof == null ? WinEffect.PINK_BURST : WinEffect.fromId(prof.getWinEffect());
-            if (we == WinEffect.NONE || we.effect == null) we = WinEffect.PINK_BURST;
+            if (we == WinEffect.NONE) continue;
+            if (we.effect == null) we = WinEffect.PINK_BURST;
             spawnFirework(p.getLocation(), we);
         }
     }

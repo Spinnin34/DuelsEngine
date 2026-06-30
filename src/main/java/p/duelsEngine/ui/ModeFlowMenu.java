@@ -6,6 +6,7 @@ import p.duelsEngine.DuelsEngine;
 import p.duelsEngine.duel.DuelMode;
 import p.duelsEngine.kit.KitType;
 import p.duelsEngine.util.ItemBuilder;
+import p.duelsEngine.util.Messages;
 
 import java.util.List;
 
@@ -46,18 +47,21 @@ public class ModeFlowMenu extends Menu {
         }
 
         set(22, new ItemBuilder(Material.ARROW).name("<gray>Volver").build(),
-                (p, t) -> new MainMenu(plugin()).open(p));
+                (p, t) -> {
+                    if (mode == DuelMode.PARTY) new PartyMenu(plugin()).open(p);
+                    else new MainMenu(plugin()).open(p);
+                });
     }
 
     private void startQueue(Player p, KitType type, p.duelsEngine.kit.Kit kit) {
         p.closeInventory();
         if (mode == DuelMode.PARTY) {
-            // En party, el líder lanza una pelea contra otra party (no implementado en v1: convertimos en 1v1 casual)
-            p.sendMessage("§eParty: lanza un duelo casual con /duel <jugador>.");
+            plugin().getPartyManager().startPartyDuel(p, type, kit);
             return;
         }
-        plugin().getMatchmakingManager().enqueue(p, mode, type, kit);
-        p.sendMessage("§aHas entrado a la cola de §f" + mode.name() + "§a (" + type.name() + ")");
+        if (plugin().getMatchmakingManager().enqueue(p, mode, type, kit)) {
+            Messages.sendRaw(p, "&aHas entrado a la cola de &f" + mode.displayName() + "&a (" + type.name() + ")");
+        }
     }
 }
 
