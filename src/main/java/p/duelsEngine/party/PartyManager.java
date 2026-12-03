@@ -147,7 +147,7 @@ public class PartyManager {
             online.add(uuid);
         }
         Collections.shuffle(online);
-        return plugin.getDuelManager().start(DuelMode.PARTY, online, List.of(), kitType, kit, null) != null;
+        return plugin.requestDuelStart(DuelMode.PARTY, online, List.of(), kitType, kit);
     }
 }
 

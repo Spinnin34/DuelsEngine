@@ -33,6 +33,7 @@ public class Duel {
     private final long startTime;
     private final DuelStats stats = new DuelStats();
     private final AtomicBoolean ended = new AtomicBoolean(false);
+    private final AtomicBoolean cleaned = new AtomicBoolean(false);
 
     private volatile DuelState state = DuelState.PREPARING;
     private List<UUID> winnerTeam;
@@ -124,6 +125,7 @@ public class Duel {
 
     public boolean tryEnd() { return ended.compareAndSet(false, true); }
     public boolean isEnded() { return ended.get(); }
+    public boolean tryCleanup() { return cleaned.compareAndSet(false, true); }
 
     public void setCountdownTask(BukkitTask task) { this.countdownTask = task; }
     public void cancelCountdownTask() { if (countdownTask != null) { countdownTask.cancel(); countdownTask = null; } }

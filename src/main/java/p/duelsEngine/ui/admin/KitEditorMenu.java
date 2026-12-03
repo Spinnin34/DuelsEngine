@@ -60,6 +60,12 @@ public class KitEditorMenu implements org.bukkit.inventory.InventoryHolder {
                 .name("<#ffd700><b>Renombrar</b>")
                 .lore("<gray>Display actual: " + kit.displayName(),
                       "<yellow>Click para cambiar.").build());
+        inv.setItem(46, new ItemBuilder(Material.PAPER)
+                .name("<#43d684><b>Tag promo</b>")
+                .lore("<gray>Actual: <yellow>" + (kit.hasPromoTag() ? kit.promoTag() : "Sin tag"),
+                      "<gray>Ejemplos: <white>&#ff5cab&lNEW<gray>, <white><#5fc8ff><b>PREVIEW",
+                      "<gray>Sale delante del nombre, sin corchetes.",
+                      "<gray>Escribe <white>off <gray>para quitarlo.").build());
         inv.setItem(48, new ItemBuilder(Material.HOPPER)
                 .name("<#a455ff><b>Cargar a tu inventario</b>")
                 .lore("<gray>Te equipa con este kit",
@@ -96,6 +102,19 @@ public class KitEditorMenu implements org.bukkit.inventory.InventoryHolder {
                         if (text == null) { open(p); return; }
                         try { plugin.getKitManager().rename(kit, text); Messages.sendRaw(p, "&aRenombrado."); }
                         catch (Exception ex) { Messages.sendRaw(p, "&cError: " + ex.getMessage()); }
+                        new KitEditorMenu(plugin, plugin.getKitManager().get(kit.id())).open(p);
+                    });
+                }
+                case 46 -> {
+                    Sounds.click(p);
+                    ChatInput.await(p, "Escribe el tag promo con color/bold (ej: &#ff5cab&lNEW) o off para quitarlo", text -> {
+                        if (text == null) { open(p); return; }
+                        try {
+                            plugin.getKitManager().setPromoTag(kit, text);
+                            Messages.sendRaw(p, "&aPromo actualizada.");
+                        } catch (Exception ex) {
+                            Messages.sendRaw(p, "&cError: " + ex.getMessage());
+                        }
                         new KitEditorMenu(plugin, plugin.getKitManager().get(kit.id())).open(p);
                     });
                 }

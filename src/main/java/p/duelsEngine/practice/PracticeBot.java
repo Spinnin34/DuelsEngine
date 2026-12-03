@@ -23,11 +23,14 @@ final class PracticeBot {
     private long nextTotemEquipAt;
     private long nextTabHideAt;
     private long blockingUntil;
+    private long nextBlockAt;
     private long comboUntil;
     private long usingItemUntil;
+    private long jumpStartedAt;
     private long jumpUntil;
     private long knockbackUntil;
     private long lastJumpAt;
+    private long nextChaseJumpAt;
     private long visualUseToken;
     private long strengthUntil;
     private long resistanceUntil;
@@ -93,16 +96,22 @@ final class PracticeBot {
     void nextTabHideAt(long nextTabHideAt) { this.nextTabHideAt = nextTabHideAt; }
     long blockingUntil() { return blockingUntil; }
     void blockingUntil(long blockingUntil) { this.blockingUntil = blockingUntil; }
+    long nextBlockAt() { return nextBlockAt; }
+    void nextBlockAt(long nextBlockAt) { this.nextBlockAt = nextBlockAt; }
     long comboUntil() { return comboUntil; }
     void comboUntil(long comboUntil) { this.comboUntil = comboUntil; }
     long usingItemUntil() { return usingItemUntil; }
     void usingItemUntil(long usingItemUntil) { this.usingItemUntil = usingItemUntil; }
+    long jumpStartedAt() { return jumpStartedAt; }
+    void jumpStartedAt(long jumpStartedAt) { this.jumpStartedAt = jumpStartedAt; }
     long jumpUntil() { return jumpUntil; }
     void jumpUntil(long jumpUntil) { this.jumpUntil = jumpUntil; }
     long knockbackUntil() { return knockbackUntil; }
     void knockbackUntil(long knockbackUntil) { this.knockbackUntil = knockbackUntil; }
     long lastJumpAt() { return lastJumpAt; }
     void lastJumpAt(long lastJumpAt) { this.lastJumpAt = lastJumpAt; }
+    long nextChaseJumpAt() { return nextChaseJumpAt; }
+    void nextChaseJumpAt(long nextChaseJumpAt) { this.nextChaseJumpAt = nextChaseJumpAt; }
     long nextVisualUseToken() { return ++visualUseToken; }
     boolean isCurrentVisualUseToken(long token) { return visualUseToken == token; }
     long strengthUntil() { return strengthUntil; }
@@ -130,6 +139,7 @@ final class PracticeBot {
     boolean consumeRegenerationPotion() { if (regenerationPotions <= 0) return false; regenerationPotions--; return true; }
     boolean consumeArrow() { if (arrows <= 0) return false; arrows--; return true; }
     boolean consumeEnderPearl() { if (enderPearls <= 0) return false; enderPearls--; return true; }
+    int enderPearls() { return enderPearls; }
     boolean consumeSnowball() { if (snowballs <= 0) return false; snowballs--; return true; }
     boolean consumeEgg() { if (eggs <= 0) return false; eggs--; return true; }
     boolean shieldAvailable() { return shieldAvailable; }

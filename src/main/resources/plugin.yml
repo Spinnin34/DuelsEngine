@@ -5,7 +5,7 @@ api-version: '1.21'
 load: POSTWORLD
 author: Karmancos
 description: Sistema profesional de duelos con ELO, arenas dinámicas, matchmaking, parties, kits y cosméticos.
-softdepend: [KarmancosUI, Multiverse-Core, MultiWorld]
+softdepend: [KarmancosUI, Multiverse-Core, MultiWorld, CustomNameplates]
 
 commands:
   duel:
@@ -23,7 +23,7 @@ commands:
   duelsadmin:
     description: Comandos de administración de DuelsEngine.
     aliases: [dadmin]
-    usage: /duelsadmin <reload|arena create|arena setpos|arena setspawn|kit|stats>
+    usage: /duelsadmin <reload|arena create|arena setpos|arena setspawn|kit|kit promo|stats|elo|migratemysql|experimental>
     permission: duelsengine.admin
 
 permissions:

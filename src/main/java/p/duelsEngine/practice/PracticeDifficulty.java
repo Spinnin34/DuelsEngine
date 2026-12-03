@@ -3,9 +3,9 @@ package p.duelsEngine.practice;
 import java.util.Locale;
 
 public enum PracticeDifficulty {
-    EASY("Easy", 3.7, 1150L, 2.7, 0.12, 0.35, 0.18, 0.18, 320L),
-    NORMAL("Normal", 4.8, 760L, 2.9, 0.34, 0.72, 0.45, 0.42, 170L),
-    HARD("Hard", 5.6, 520L, 3.05, 0.62, 1.0, 0.72, 0.72, 70L);
+    EASY("Easy", 3.7, 1150L, 2.7, 0.20, 0.35, 0.12, 0.18, 320L),
+    NORMAL("Normal", 4.8, 760L, 2.9, 0.52, 0.72, 0.30, 0.42, 170L),
+    HARD("Hard", 5.6, 520L, 3.05, 0.78, 1.0, 0.48, 0.72, 70L);
 
     private final String displayName;
     private final double baseDamage;

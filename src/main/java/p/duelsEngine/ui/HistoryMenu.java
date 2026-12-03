@@ -6,6 +6,7 @@ import org.bukkit.inventory.ItemStack;
 import p.duelsEngine.DuelsEngine;
 import p.duelsEngine.duel.MatchHistory;
 import p.duelsEngine.util.ItemBuilder;
+import p.duelsEngine.util.Messages;
 import p.duelsEngine.util.Sounds;
 
 import java.text.SimpleDateFormat;
@@ -18,10 +19,27 @@ import java.util.List;
 public class HistoryMenu extends PaginatedMenu<MatchHistory.Entry> {
 
     private static final SimpleDateFormat FMT = new SimpleDateFormat("dd/MM HH:mm");
+    private final List<MatchHistory.Entry> entries;
 
-    public HistoryMenu(DuelsEngine plugin, Player viewer) {
+    public HistoryMenu(DuelsEngine plugin, Player viewer, List<MatchHistory.Entry> entries) {
         super(plugin, "<#5fc8ff>Historial — <yellow>" + viewer.getName(),
-                plugin.getMatchHistory().last(viewer.getUniqueId()));
+                entries);
+        this.entries = List.copyOf(entries);
+    }
+
+    public static void openFromDatabase(DuelsEngine plugin, Player viewer) {
+        Messages.sendRaw(viewer, "<gray>Cargando historial desde la base de datos...");
+        int limit = plugin.getConfig().getInt("duel.match-history-size", 20);
+        plugin.getProfileRepository().recentHistory(viewer.getUniqueId(), limit)
+                .thenAccept(entries -> org.bukkit.Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (viewer.isOnline()) new HistoryMenu(plugin, viewer, entries).open(viewer);
+                }))
+                .exceptionally(error -> {
+                    org.bukkit.Bukkit.getScheduler().runTask(plugin, () ->
+                            Messages.sendRaw(viewer, "<red>No se pudo cargar el historial: <gray>"
+                                    + error.getMessage()));
+                    return null;
+                });
     }
 
     @Override
@@ -38,11 +56,15 @@ public class HistoryMenu extends PaginatedMenu<MatchHistory.Entry> {
                 .lore(
                         "<dark_gray>" + FMT.format(new Date(e.endedAt())),
                         "<gray>Modo: <yellow>" + e.mode(),
+                        "<gray>Kit: <yellow>" + e.kit(),
                         "<gray>Arena: <yellow>" + e.arena(),
                         "<gray>Duración: <yellow>" + (secs / 60) + "m " + (secs % 60) + "s",
                         "<gray>ELO: " + (elo.isEmpty() ? "<gray>0" : elo),
                         "<gray>Hits: <yellow>" + e.hits()
-                            + " <dark_gray>| <gray>Daño: <red>" + String.format("%.0f", e.damage())
+                            + " <dark_gray>| <gray>Daño: <red>" + String.format("%.0f", e.damage()),
+                        "<gray>Kills: <red>" + e.kills()
+                            + " <dark_gray>| <gray>Combo: <gold>" + e.longestCombo()
+                            + " <dark_gray>| <gray>Críticos: <gold>" + e.criticalHits()
                 ).build();
     }
 
@@ -56,7 +78,7 @@ public class HistoryMenu extends PaginatedMenu<MatchHistory.Entry> {
         set(45, new ItemBuilder(Material.OAK_DOOR).name("<gray>Volver").build(),
                 (p, t) -> { Sounds.back(p); new MainMenu(plugin()).open(p); });
 
-        List<MatchHistory.Entry> all = plugin().getMatchHistory().last(viewer.getUniqueId());
+        List<MatchHistory.Entry> all = entries;
         long wins = all.stream().filter(MatchHistory.Entry::won).count();
         long losses = all.stream().filter(e -> !e.won() && !e.draw()).count();
         long draws = all.stream().filter(MatchHistory.Entry::draw).count();

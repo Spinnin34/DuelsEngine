@@ -26,7 +26,17 @@ public class DuelsAPI {
     /** Inicia un duelo con la configuración indicada. */
     public Duel startDuel(DuelMode mode, List<UUID> teamA, List<UUID> teamB,
                           KitType kitType, Kit predefinedKit) {
+        if (plugin.getTransferManager() != null && plugin.getTransferManager().shouldDispatch(mode)) {
+            plugin.getTransferManager().dispatch(mode, teamA, teamB, kitType, predefinedKit);
+            return null;
+        }
         return plugin.getDuelManager().start(mode, teamA, teamB, kitType, predefinedKit, null);
+    }
+
+    /** Solicita un duelo local o remoto y devuelve si fue aceptado para preparación. */
+    public boolean requestDuel(DuelMode mode, List<UUID> teamA, List<UUID> teamB,
+                               KitType kitType, Kit predefinedKit) {
+        return plugin.requestDuelStart(mode, teamA, teamB, kitType, predefinedKit);
     }
 
     public boolean isInDuel(UUID uuid) { return plugin.getDuelManager().isInDuel(uuid); }

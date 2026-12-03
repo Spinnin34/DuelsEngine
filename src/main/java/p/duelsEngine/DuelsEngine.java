@@ -5,6 +5,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 import p.duelsEngine.api.DuelsAPI;
 import p.duelsEngine.arena.ArenaManager;
+import p.duelsEngine.combat.DuelKnockbackService;
 import p.duelsEngine.commands.AdminCommand;
 import p.duelsEngine.commands.DuelCommand;
 import p.duelsEngine.commands.PartyCommand;
@@ -13,6 +14,8 @@ import p.duelsEngine.database.DatabaseManager;
 import p.duelsEngine.database.ProfileRepository;
 import p.duelsEngine.duel.DuelManager;
 import p.duelsEngine.elo.RankManager;
+import p.duelsEngine.integrations.CustomNameplatesBossBarIntegration;
+import p.duelsEngine.integrations.DuelsWebOverlayService;
 import p.duelsEngine.kit.KitManager;
 import p.duelsEngine.listeners.DuelListener;
 import p.duelsEngine.listeners.JoinExperience;
@@ -21,6 +24,15 @@ import p.duelsEngine.party.PartyManager;
 import p.duelsEngine.practice.PracticeCommand;
 import p.duelsEngine.practice.PracticeManager;
 import p.duelsEngine.ui.MenuListener;
+import p.duelsEngine.transfer.TransferManager;
+import p.duelsEngine.duel.DuelMode;
+import p.duelsEngine.kit.Kit;
+import p.duelsEngine.kit.KitType;
+import p.duelsEngine.practice.PracticeDifficulty;
+import org.bukkit.entity.Player;
+
+import java.util.List;
+import java.util.UUID;
 
 import java.io.File;
 
@@ -34,10 +46,14 @@ public final class DuelsEngine extends JavaPlugin {
     private KitManager kitManager;
     private ArenaManager arenaManager;
     private DuelManager duelManager;
+    private TransferManager transferManager;
     private MatchmakingManager matchmakingManager;
     private PartyManager partyManager;
     private PracticeManager practiceManager;
+    private DuelKnockbackService knockbackService;
     private CosmeticsManager cosmeticsManager;
+    private CustomNameplatesBossBarIntegration customNameplatesBossBarIntegration;
+    private DuelsWebOverlayService duelsWebOverlayService;
     private p.duelsEngine.duel.MatchHistory matchHistory;
     private p.duelsEngine.ui.EnemyHealthBar enemyHealthBar;
     private DuelsAPI api;
@@ -68,10 +84,16 @@ public final class DuelsEngine extends JavaPlugin {
         this.kitManager = new KitManager(this); this.kitManager.load();
         this.arenaManager = new ArenaManager(this); this.arenaManager.load();
         this.duelManager = new DuelManager(this);
+        this.transferManager = new TransferManager(this); this.transferManager.start();
         this.matchmakingManager = new MatchmakingManager(this); this.matchmakingManager.start();
         this.partyManager = new PartyManager(this);
+        this.knockbackService = new DuelKnockbackService(this);
         this.practiceManager = new PracticeManager(this); this.practiceManager.start();
         this.cosmeticsManager = new CosmeticsManager(this); this.cosmeticsManager.start();
+        this.customNameplatesBossBarIntegration = new CustomNameplatesBossBarIntegration(this);
+        this.customNameplatesBossBarIntegration.start();
+        this.duelsWebOverlayService = new DuelsWebOverlayService(this);
+        this.duelsWebOverlayService.start();
         this.matchHistory = new p.duelsEngine.duel.MatchHistory(
                 getConfig().getInt("duel.match-history-size", 20));
         this.enemyHealthBar = new p.duelsEngine.ui.EnemyHealthBar(this); this.enemyHealthBar.start();
@@ -136,15 +158,20 @@ public final class DuelsEngine extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (transferManager != null) transferManager.beginShutdown();
         if (duelManager != null) {
             for (var d : new java.util.ArrayList<>(duelManager.activeDuels())) {
                 duelManager.abort(d, "el servidor se está reiniciando.");
             }
         }
+        if (transferManager != null) transferManager.stop();
+        if (knockbackService != null) knockbackService.clearAll();
         if (matchmakingManager != null) matchmakingManager.stop();
         if (practiceManager != null) practiceManager.stop();
         if (enemyHealthBar != null) enemyHealthBar.stop();
         if (cosmeticsManager != null) cosmeticsManager.stop();
+        if (customNameplatesBossBarIntegration != null) customNameplatesBossBarIntegration.stop();
+        if (duelsWebOverlayService != null) duelsWebOverlayService.stop();
         if (profileRepository != null) {
             getServer().getOnlinePlayers().forEach(p -> profileRepository.unload(p.getUniqueId()));
             profileRepository.shutdown();
@@ -158,6 +185,8 @@ public final class DuelsEngine extends JavaPlugin {
         rankManager.load();
         kitManager.load();
         arenaManager.load();
+        if (transferManager != null) transferManager.reload();
+        if (customNameplatesBossBarIntegration != null) customNameplatesBossBarIntegration.reload();
     }
 
     private void loadMessages() {
@@ -176,12 +205,34 @@ public final class DuelsEngine extends JavaPlugin {
     public KitManager getKitManager() { return kitManager; }
     public ArenaManager getArenaManager() { return arenaManager; }
     public DuelManager getDuelManager() { return duelManager; }
+    public TransferManager getTransferManager() { return transferManager; }
     public MatchmakingManager getMatchmakingManager() { return matchmakingManager; }
     public PartyManager getPartyManager() { return partyManager; }
     public PracticeManager getPracticeManager() { return practiceManager; }
+    public DuelKnockbackService getKnockbackService() { return knockbackService; }
     public CosmeticsManager getCosmeticsManager() { return cosmeticsManager; }
+    public CustomNameplatesBossBarIntegration getCustomNameplatesBossBarIntegration() { return customNameplatesBossBarIntegration; }
+    public DuelsWebOverlayService getDuelsWebOverlayService() { return duelsWebOverlayService; }
     public p.duelsEngine.duel.MatchHistory getMatchHistory() { return matchHistory; }
     public p.duelsEngine.ui.EnemyHealthBar getEnemyHealthBar() { return enemyHealthBar; }
     public DuelsAPI getAPI() { return api; }
     public FileConfiguration getMessagesConfig() { return messagesConfig; }
+
+    /** Punto único para que comandos, cola y API respeten el modo de servidor separado. */
+    public boolean requestDuelStart(DuelMode mode, List<UUID> teamA, List<UUID> teamB,
+                                    KitType kitType, Kit kit) {
+        if (transferManager != null && transferManager.shouldDispatch(mode)) {
+            return transferManager.dispatch(mode, teamA, teamB, kitType, kit);
+        }
+        return duelManager.start(mode, teamA, teamB, kitType, kit, null) != null;
+    }
+
+    /** Punto único para iniciar práctica local o enviarla al nodo dedicado. */
+    public boolean requestPracticeStart(Player player, PracticeDifficulty difficulty,
+                                        KitType kitType, Kit kit) {
+        if (transferManager != null && transferManager.shouldDispatchPractice()) {
+            return transferManager.dispatchPractice(player, difficulty, kitType, kit);
+        }
+        return duelManager.startPractice(player, difficulty, kitType, kit, null) != null;
+    }
 }

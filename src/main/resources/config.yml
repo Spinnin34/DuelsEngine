@@ -3,17 +3,72 @@
 # =====================================================
 
 database:
-  # Tipos: SQLITE, MYSQL
+  # Tipos: SQLITE, MYSQL, MARIADB. Usa MARIADB cuando ese sea tu servidor real.
   type: SQLITE
   host: localhost
   port: 3306
   name: duelsengine
   user: root
   password: ""
+  # MariaDB Connector/J: disable, trust, verify-ca o verify-full.
+  # En Internet usa verify-full con un certificado válido. En red privada puede dejarse disable.
+  ssl-mode: disable
+  # Ruta opcional al certificado CA/servidor para verify-ca o verify-full.
+  server-ssl-cert: ""
   # MySQL puede usar varios hilos/conexiones. SQLite se fuerza internamente a 1 para evitar SQLITE_BUSY.
   pool-size: 10
   async-threads: 2
   show-sql: false
+
+# =====================================================
+#       Duelos en servidor separado (directo o proxy)
+# =====================================================
+transfer:
+  # Requiere instalar este mismo .jar en ambos servidores y usar la MISMA base MySQL/MariaDB.
+  # Déjalo en false hasta haber configurado las dos instancias y los destinos.
+  enabled: false
+  # LOBBY: crea partidas y envía jugadores. DUELS: espera a todos, ejecuta el duelo y los devuelve.
+  role: LOBBY
+  # Identificador del nodo DUELS: debe ser el MISMO valor en el lobby y en ese nodo.
+  # Con varios nodos, cada pareja/destino necesita un identificador distinto.
+  server-id: duels-1
+
+  # TRANSFER_PACKET usa el protocolo Transfer de Minecraft 1.20.5+ y host/port públicos.
+  # Con TRANSFER_PACKET, Leaf/Paper necesita accepts-transfers=true en server.properties.
+  # Si return-target apunta a Velocity, allí necesitas accepts-transfers=true en velocity.toml.
+  # PROXY_CONNECT cambia de backend dentro de Velocity/Bungee usando server-name (recomendado
+  # cuando ambos servidores ya están registrados en el mismo proxy).
+  method: TRANSFER_PACKET
+
+  duels-target:
+    host: "31.211.189.107"
+    port: 25510
+    # Sólo se usa con method: PROXY_CONNECT. Debe coincidir con velocity.toml/config.yml del proxy.
+    server-name: "duels"
+  return-target:
+    host: "mc.abysscraft.live"
+    port: 25565
+    # Backend principal al que volver con PROXY_CONNECT.
+    server-name: "lobby"
+
+  # La pelea no comienza hasta que lleguen todos. Al expirar, quienes llegaron vuelven al lobby.
+  arrival-timeout-seconds: 30
+  # Tiempo máximo para que el cliente responda con la cookie que identifica la sesión exacta.
+  cookie-timeout-seconds: 5
+  # Si falta un rival tras este tiempo, devuelve inmediatamente a quienes sí llegaron.
+  stranded-player-timeout-seconds: 15
+  retry-attempts: 3
+  retry-delay-ticks: 20
+  # Evita dejar al jugador atrapado si MySQL se bloquea al guardar el ELO antes del retorno.
+  profile-flush-timeout-seconds: 8
+  session-retention-hours: 24
+  # El lobby no mueve jugadores si este nodo no publica estado READY recientemente en MariaDB.
+  node-heartbeat-timeout-seconds: 20
+  # Tolera pequeños desfases de hora entre proveedores. Mantén NTP activo en ambas máquinas.
+  clock-skew-tolerance-seconds: 10
+  duels-server:
+    # Evita que alguien permanezca en el nodo de duelos entrando sin una sesión válida.
+    return-unassigned-players: true
 
 matchmaking:
   # Rango inicial de búsqueda por ELO
@@ -37,26 +92,85 @@ duel:
   match-history-size: 20
   # Distancia mínima de spawn entre equipos
   spawn-protection-ticks: 40
-  # ELO base ganado/perdido (modulado por diferencia de ELO)
-  base-elo-change: 30
-  # Multiplicador global de ELO para que subir de rango no sea tan lento.
-  elo-multiplier: 1.35
+  # ELO base ganado por victoria (modulado por diferencia de ELO)
+  base-elo-change: 48
+  # Multiplicador global de ELO para que subir de rango sea más rápido.
+  elo-multiplier: 1.55
+  # Multiplicadores extra por modo ranked. Usa el nombre interno del modo.
+  elo-mode-multipliers:
+    ONE_V_ONE: 1.00
+    TWO_V_TWO: 1.10
+  # Multiplicadores por tipo de kit cuando no hay override de kit concreto.
+  elo-kit-type-multipliers:
+    PREDEFINED: 1.00
+    CURRENT: 0.90
+    MIRROR: 1.05
+  # Overrides por id de kit predefinido. Ejemplo: iron: 1.20
+  elo-kit-multipliers: {}
   # ELO mínimo que cambia en una partida ranked con ganador.
-  min-elo-change: 3
-  # Bonus individual para ganadores en modos por equipos. Ej: en dúos, quien hace 2 kills gana +6 extra.
-  elo-kill-bonus: 3
+  min-elo-change: 8
+  # Perder quita bastante, pero menos que lo que da ganar. 0.78 = pierdes aprox. el 78% de la ganancia base.
+  elo-loss-multiplier: 0.78
+  # Tope duro de ELO que puede quitar una derrota.
+  max-elo-loss: 38
+  # Margen mínimo entre lo que se gana y lo que se pierde. Ej: +40 / -32 deja +8 de progreso.
+  min-elo-profit-margin: 8
+  # Bonus individual para ganadores en modos por equipos. Ej: en dúos, quien hace 2 kills gana +12 extra.
+  elo-kill-bonus: 6
   # Límite del bonus individual por kills en una misma partida.
-  max-kill-elo-bonus: 12
+  max-kill-elo-bonus: 24
   # Tiempo que permanece el resumen final en la action bar.
   summary-actionbar-seconds: 10
+  knockback:
+    enabled: true
+    # Se aplica en tick seguro tras el golpe para estabilizar clientes Bedrock/Geyser y jugadores con ping alto.
+    delay-ticks: 1
+    # Valores cercanos al knockback vanilla Java. Sube/baja en pasos de 0.02 si tu proxy necesita ajuste fino.
+    horizontal: 0.40
+    vertical: 0.36
+    vertical-cap: 0.40
+    sprint-horizontal-bonus: 0.20
+    enchantment-horizontal-bonus: 0.28
+    preserve-upward-velocity: true
+    # El mazo aplica el knockback del duelo sin tick extra para sentirse más responsive con ping alto.
+    mace-immediate: true
+    # No recorta la subida ya existente, útil para Wind Burst y movimientos verticales vanilla.
+    preserve-wind-burst-velocity: true
+    correction:
+      # Reaplica un empuje horizontal suave si el proxy/ping se come el knockback justo después del golpe.
+      enabled: true
+      delay-ticks: 1
+      horizontal-multiplier: 0.72
+      # Sólo corrige si queda menos de este porcentaje del empuje esperado.
+      min-horizontal-ratio: 0.55
+  anti-reach:
+    enabled: true
+    # Distancia máxima desde los ojos del atacante hasta la hitbox expandida del rival.
+    max-distance: 3.35
+    # Pequeño margen de hitbox para evitar falsos positivos por movimiento/ping.
+    hitbox-leniency: 0.08
+    # Margen extra por ping del atacante.
+    ping-leniency-per-100ms: 0.05
+    max-ping-leniency: 0.30
+    # 1 cancela desde el primer golpe fuera de rango claro; sube a 2 si quieres aún más tolerancia.
+    cancel-threshold: 1
+    debug-log: false
+  fast-golden-apples:
+    # Mantiene la animación vanilla y solo usa respaldo si el consumo falla por ping/desync.
+    enabled: true
+    # Duración vanilla de comer una manzana: 32 ticks.
+    vanilla-eat-ticks: 32
+    # Espera extra antes del respaldo para dar tiempo a que salte el consumo normal.
+    fallback-grace-ticks: 2
+    # Sonido y partículas solo cuando entra el respaldo; el consumo normal usa los efectos vanilla.
+    effects: true
 
 elo:
   # ELO inicial del jugador
   start: 100
   # Umbral para subir de rango
   rank-threshold: 2000
-  # Al subir de rango, el ELO vuelve a este valor
-  reset-to: 100
+  # Cada rango alcanzado añade 2000 al ELO total y nunca se pierde al bajar el progreso a cero.
   ranks:
     - { id: BRONZE,    name: "&#cd7f32Bronce",     min: 0 }
     - { id: SILVER,    name: "&#c0c0c0Plata",      min: 1 }
@@ -105,6 +219,33 @@ cosmetics:
   # Velocidad de animaciones de menú (ticks)
   menu-animation-speed: 2
 
+integrations:
+  custom-nameplates-bossbar:
+    # Experimental: se activa/desactiva con /duelsadmin experimental <on|off>.
+    enabled: false
+  duels-web-overlays:
+    # Precarga los componentes HTML al hacer handshake con el mod Fabric.
+    enabled: true
+    # Frecuencia de hidratación de vida y daño (4 ticks = 5 veces por segundo).
+    update-ticks: 4
+    # Tiempo visible de la tarjeta superior de ELO al comenzar el duelo.
+    intro-visible-ticks: 220
+    # El HUD de combate aparece un segundo después de terminar la cuenta atrás.
+    game-overlay-delay-ticks: 20
+    # Tiempo visible de la presentación de victoria, derrota o empate.
+    result-visible-ticks: 180
+    # Duración de la invitación pequeña inferior derecha (60 ticks = 3 segundos).
+    queue-notification-ticks: 60
+    custom-sounds:
+      enabled: true
+      notification-volume: 0.78
+      countdown-volume: 0.82
+      result-volume: 0.90
+      teammate-death-volume: 0.88
+      game-overlay-volume: 0.86
+    # Daño acumulado necesario para llenar la barra roja del roster.
+    damage-bar-max: 40.0
+
 # =====================================================
 #  Experiencia de usuario / comodidad
 # =====================================================
@@ -118,4 +259,3 @@ ux:
 
 messages:
   prefix: "&#ff5cab&lDuels &8» &r"
-

@@ -159,7 +159,7 @@ public class KitLayoutMenu implements org.bukkit.inventory.InventoryHolder {
             return;
         }
         if (plugin.getMatchmakingManager().enqueue(p, mode, KitType.PREDEFINED, kit)) {
-            Messages.sendRaw(p, "&aHas entrado a la cola con kit &f" + kit.displayName());
+            Messages.sendRaw(p, "&aHas entrado a la cola con kit &f" + kit.promoDisplayName());
         }
     }
 
@@ -175,7 +175,7 @@ public class KitLayoutMenu implements org.bukkit.inventory.InventoryHolder {
             return;
         }
         if (plugin.getKitManager().deletePersonalLoadout(p.getUniqueId(), kit)) {
-            Messages.sendRaw(p, "<yellow>Tu layout de &f" + kit.displayName() + " <yellow>se ha reseteado.");
+            Messages.sendRaw(p, "<yellow>Tu layout de &f" + kit.promoDisplayName() + " <yellow>se ha reseteado.");
         } else {
             Messages.sendRaw(p, "<gray>No tenías layout personal para este kit.");
         }
@@ -205,7 +205,7 @@ public class KitLayoutMenu implements org.bukkit.inventory.InventoryHolder {
 
         try {
             plugin.getKitManager().savePersonalLoadout(p.getUniqueId(), kit, contents, armor, offhand);
-            Messages.sendRaw(p, "<green>Layout guardado para &f" + kit.displayName() + "<green>.");
+            Messages.sendRaw(p, "<green>Layout guardado para &f" + kit.promoDisplayName() + "<green>.");
             Sounds.success(p);
         } catch (Exception ex) {
             Messages.sendRaw(p, "<red>Error al guardar: " + ex.getMessage());

@@ -11,6 +11,7 @@ import p.duelsEngine.DuelsEngine;
 import p.duelsEngine.duel.DuelMode;
 import p.duelsEngine.kit.KitType;
 import p.duelsEngine.party.Party;
+import p.duelsEngine.ui.HistoryMenu;
 import p.duelsEngine.ui.MainMenu;
 import p.duelsEngine.ui.PartyMenu;
 import p.duelsEngine.util.Messages;
@@ -103,13 +104,13 @@ public class DuelCommand implements CommandExecutor, TabCompleter {
                 double wr = total == 0 ? 0 : (prof.getWins() * 100.0 / total);
                 Messages.sendRaw(p, "<#ff5cab>━━━━━━━━━━ <#5fc8ff>" + tp.getName() + " <#ff5cab>━━━━━━━━━━");
                 Messages.sendRaw(p, "<gray>Rango: " + plugin.getRankManager().rankOf(prof).displayName());
-                Messages.sendRaw(p, "<gray>ELO: <yellow>" + prof.getElo());
+                Messages.sendRaw(p, "<gray>ELO total: <yellow>" + plugin.getRankManager().totalElo(prof));
                 Messages.sendRaw(p, "<gray>V/D/E: <green>" + prof.getWins()
                         + " <gray>/ <red>" + prof.getLosses() + " <gray>/ <yellow>" + prof.getDraws());
                 Messages.sendRaw(p, "<gray>Winrate: <gold>" + String.format("%.1f%%", wr));
             }
             case "top" -> new p.duelsEngine.ui.LeaderboardMenu(plugin).open(p);
-            case "history" -> new p.duelsEngine.ui.HistoryMenu(plugin, p).open(p);
+            case "history" -> HistoryMenu.openFromDatabase(plugin, p);
             case "rematch" -> {
                 UUID last = plugin.getDuelManager().lastOpponentOf(p.getUniqueId());
                 if (last == null) { Messages.sendRaw(p, "<red>No tienes ningún oponente reciente."); return true; }
@@ -193,9 +194,9 @@ public class DuelCommand implements CommandExecutor, TabCompleter {
         }
         plugin.getMatchmakingManager().leave(challenger.getUniqueId());
         plugin.getMatchmakingManager().leave(target.getUniqueId());
-        plugin.getDuelManager().start(req.mode,
+        plugin.requestDuelStart(req.mode,
                 List.of(challenger.getUniqueId()), List.of(target.getUniqueId()),
-                req.kitType, req.kit, null);
+                req.kitType, req.kit);
     }
 
     private DuelMode parseMode(String s) {
@@ -209,7 +210,8 @@ public class DuelCommand implements CommandExecutor, TabCompleter {
 
     private int eloOf(Player p) {
         var pf = plugin.getProfileRepository().getCached(p.getUniqueId());
-        return pf == null ? plugin.getConfig().getInt("elo.start", 100) : pf.getElo();
+        return pf == null ? plugin.getConfig().getInt("elo.start", 100)
+                : plugin.getRankManager().totalElo(pf);
     }
 
     private void joinQueueFromChat(Player p, String[] args) {

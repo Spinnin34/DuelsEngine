@@ -27,7 +27,9 @@ public class StatsMenu extends Menu {
         String thresholdText = isMaxRank ? "<gold>RANGO MÁXIMO" : "<yellow>" + plugin().getRankManager().threshold();
         set(11, new ItemBuilder(Material.PLAYER_HEAD).name("<#ff5cab>" + viewer.getName())
                 .lore("<gray>Rango: " + rank.displayName(),
-                      "<gray>ELO: <yellow>" + prof.getElo(),
+                      "<gray>ELO total: <yellow>" + plugin().getRankManager().totalElo(prof),
+                      "<gray>Progreso: <aqua>" + plugin().getRankManager().progressElo(prof)
+                              + "<gray>/" + plugin().getRankManager().threshold(),
                       "<gray>Umbral siguiente: " + thresholdText).build());
         set(13, new ItemBuilder(Material.DIAMOND).name("<#5fc8ff>Estadísticas")
                 .lore("<gray>Victorias: <green>" + prof.getWins(),

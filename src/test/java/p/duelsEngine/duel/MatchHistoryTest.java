@@ -24,6 +24,7 @@ class MatchHistoryTest {
 
     private MatchHistory.Entry entry(long endedAt) {
         return new MatchHistory.Entry(endedAt, "ONE_V_ONE", true, false,
-                "Opponent", 10, 1000L, 3, 12.5, "arena");
+                "Opponent", 10, 1000L, 3, 12.5, "arena", "kit",
+                1, 2, 1, 4.0);
     }
 }

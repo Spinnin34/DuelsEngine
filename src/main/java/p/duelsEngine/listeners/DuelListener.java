@@ -1,5 +1,10 @@
 package p.duelsEngine.listeners;
 
+import org.bukkit.EntityEffect;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.attribute.Attribute;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.LivingEntity;
@@ -34,12 +39,19 @@ import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.world.WorldLoadEvent;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.BoundingBox;
 import p.duelsEngine.DuelsEngine;
 import p.duelsEngine.duel.Duel;
 import p.duelsEngine.duel.DuelState;
@@ -47,7 +59,10 @@ import p.duelsEngine.practice.PracticeDamageScaler;
 import p.duelsEngine.util.Messages;
 import p.duelsEngine.util.PlayerSnapshot;
 
+import java.lang.reflect.Method;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Reglas anti-bug, tracking de stats y restauración tras desconexión.
@@ -55,6 +70,8 @@ import java.util.UUID;
 public class DuelListener implements Listener {
 
     private final DuelsEngine plugin;
+    private final Map<UUID, BukkitTask> goldenAppleFallbackTasks = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> reachViolations = new ConcurrentHashMap<>();
 
     public DuelListener(DuelsEngine plugin) {
         this.plugin = plugin;
@@ -75,6 +92,10 @@ public class DuelListener implements Listener {
         if (e instanceof EntityDamageByEntityEvent) return;
         if (duel.state() == DuelState.FIGHTING && isFatal(e, p)) {
             e.setCancelled(true);
+            if (tryPopTotem(p, e.getFinalDamage())) {
+                plugin.getDuelManager().scoreboard().update(duel);
+                return;
+            }
             keepAliveForSpectator(p);
             handlePlayerElimination(p, duel, p.getKiller());
         }
@@ -127,12 +148,31 @@ public class DuelListener implements Listener {
 
         // Tracking de stats sólo cuando la pelea está activa.
         if (a.state() == DuelState.FIGHTING) {
+            if (isReachBlocked(attacker, victim)) {
+                e.setCancelled(true);
+                return;
+            }
+            boolean critical = isCritical(attacker, e);
             a.stats().registerHit(attacker.getUniqueId(), victim.getUniqueId(),
-                    e.getFinalDamage(), isCritical(attacker, e));
+                    e.getFinalDamage(), critical);
             if (isFatal(e, victim)) {
                 e.setCancelled(true);
+                plugin.getKnockbackService().clear(victim.getUniqueId());
+                if (tryPopTotem(victim, e.getFinalDamage())) {
+                    if (e.getDamager() instanceof Player) {
+                        plugin.getKnockbackService().schedulePlayerKnockback(a, attacker, victim,
+                                attacker.isSprinting() && !critical, knockbackLevel(attacker),
+                                isImmediateMaceHit(attacker));
+                    }
+                    plugin.getDuelManager().scoreboard().update(a);
+                    return;
+                }
                 keepAliveForSpectator(victim);
                 handlePlayerElimination(victim, a, attacker);
+            } else if (e.getDamager() instanceof Player && e.getFinalDamage() > 0.0) {
+                plugin.getKnockbackService().schedulePlayerKnockback(a, attacker, victim,
+                        attacker.isSprinting() && !critical, knockbackLevel(attacker),
+                        isImmediateMaceHit(attacker));
             }
             plugin.getDuelManager().scoreboard().update(a);
         }
@@ -167,6 +207,10 @@ public class DuelListener implements Listener {
 
         if (isFatal(event, victim)) {
             event.setCancelled(true);
+            if (tryPopTotem(victim, event.getFinalDamage())) {
+                plugin.getDuelManager().scoreboard().update(duel);
+                return;
+            }
             keepAliveForSpectator(victim);
             duel.stats().registerKill(botId);
             if (!duel.isFirstBloodDone()) {
@@ -241,11 +285,17 @@ public class DuelListener implements Listener {
                 .orElse(0);
     }
 
+    private boolean isImmediateMaceHit(Player attacker) {
+        return plugin.getConfig().getBoolean("duel.knockback.mace-immediate", true)
+                && attacker.getInventory().getItemInMainHand().getType() == Material.MACE;
+    }
+
     @EventHandler
     public void onDeath(PlayerDeathEvent e) {
         Player p = e.getEntity();
         Duel duel = plugin.getDuelManager().getDuel(p.getUniqueId());
         if (duel == null) return;
+        plugin.getKnockbackService().clear(p.getUniqueId());
         e.getDrops().clear();
         e.setDroppedExp(0);
         e.setKeepInventory(true);
@@ -281,6 +331,30 @@ public class DuelListener implements Listener {
         // Espectadores no pueden tirar nada.
         if (d.spectators().contains(e.getPlayer().getUniqueId())) { e.setCancelled(true); return; }
         if (d.state() != DuelState.FIGHTING) e.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onGoldenAppleUse(PlayerInteractEvent e) {
+        if (!plugin.getConfig().getBoolean("duel.fast-golden-apples.enabled", true)) return;
+        if (e.getAction() != Action.RIGHT_CLICK_AIR && e.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+        if (e.getHand() == null || !isGoldenApple(e.getItem())) return;
+
+        Player player = e.getPlayer();
+        Duel duel = plugin.getDuelManager().getDuel(player.getUniqueId());
+        if (duel == null || duel.state() != DuelState.FIGHTING) return;
+        if (duel.spectators().contains(player.getUniqueId()) || !duel.alive().contains(player.getUniqueId())) return;
+
+        scheduleGoldenAppleFallback(player, duel, e.getHand(), e.getItem().getType());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onGoldenAppleConsumed(PlayerItemConsumeEvent e) {
+        if (!isGoldenApple(e.getItem())) return;
+        cancelGoldenAppleFallback(e.getPlayer().getUniqueId());
+        Duel duel = plugin.getDuelManager().getDuel(e.getPlayer().getUniqueId());
+        if (duel != null) {
+            org.bukkit.Bukkit.getScheduler().runTask(plugin, () -> plugin.getDuelManager().scoreboard().update(duel));
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -511,7 +585,9 @@ public class DuelListener implements Listener {
     @EventHandler
     public void onJoin(PlayerJoinEvent e) {
         Player p = e.getPlayer();
-        plugin.getProfileRepository().loadOrCreate(p.getUniqueId(), p.getName());
+        var profileLoad = plugin.getProfileRepository().loadOrCreate(p.getUniqueId(), p.getName());
+        // Cookie, sesión y perfil se procesan en paralelo; el perfil despierta el inicio sin sondeos por ticks.
+        if (plugin.getTransferManager() != null) plugin.getTransferManager().handleJoin(p, profileLoad);
         if (plugin.getDuelManager().restorePending(p)) return;
         PlayerSnapshot snap = plugin.getDuelManager().consumePendingRestore(p.getUniqueId());
         if (snap != null) snap.restore(p);
@@ -520,15 +596,21 @@ public class DuelListener implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent e) {
         Player p = e.getPlayer();
+        if (plugin.getTransferManager() != null) plugin.getTransferManager().handleQuit(p);
+        plugin.getKnockbackService().clear(p.getUniqueId());
         Duel d = plugin.getDuelManager().getDuel(p.getUniqueId());
-        if (d != null && d.state() == DuelState.FIGHTING) {
-            // Penalización: cuenta como derrota inmediata.
-            plugin.getDuelManager().onPlayerDown(p.getUniqueId());
-            plugin.getDuelManager().queuePendingRestore(p.getUniqueId());
+        if (d != null && d.spectators().contains(p.getUniqueId())) {
+            plugin.getDuelManager().handleSpectatorQuit(p);
         } else if (d != null) {
+            boolean handledAsLoss = plugin.getDuelManager().forfeit(p.getUniqueId());
             plugin.getDuelManager().queuePendingRestore(p.getUniqueId());
-            plugin.getDuelManager().abort(d, "un jugador se ha desconectado.");
+            if (!handledAsLoss && d.state() != DuelState.ENDING && d.state() != DuelState.FINISHED
+                    && d.state() != DuelState.ABORTED) {
+                plugin.getDuelManager().abort(d, "un jugador se ha desconectado.");
+            }
         }
+        reachViolations.remove(p.getUniqueId());
+        cancelGoldenAppleFallback(p.getUniqueId());
         plugin.getMatchmakingManager().leave(p.getUniqueId());
         plugin.getProfileRepository().unload(p.getUniqueId());
     }
@@ -552,6 +634,165 @@ public class DuelListener implements Listener {
                 && !attacker.isInsideVehicle()
                 && !attacker.isSprinting()
                 && !attacker.hasPotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS);
+    }
+
+    private boolean isReachBlocked(Player attacker, Player victim) {
+        if (!plugin.getConfig().getBoolean("duel.anti-reach.enabled", true)) return false;
+        if (attacker.getWorld() == null || victim.getWorld() == null
+                || !attacker.getWorld().equals(victim.getWorld())) return true;
+
+        double distance = reachDistance(attacker, victim);
+        double allowed = allowedReach(attacker);
+        UUID attackerId = attacker.getUniqueId();
+        if (distance <= allowed) {
+            reachViolations.computeIfPresent(attackerId, (uuid, value) -> value <= 1 ? null : value - 1);
+            return false;
+        }
+
+        int violations = reachViolations.merge(attackerId, 1, Integer::sum);
+        if (plugin.getConfig().getBoolean("duel.anti-reach.debug-log", false)) {
+            plugin.getLogger().info("AntiReach " + attacker.getName()
+                    + " -> " + victim.getName()
+                    + " dist=" + String.format(java.util.Locale.ROOT, "%.2f", distance)
+                    + " allowed=" + String.format(java.util.Locale.ROOT, "%.2f", allowed)
+                    + " ping=" + attacker.getPing()
+                    + " vl=" + violations);
+        }
+        int cancelThreshold = Math.max(1, plugin.getConfig().getInt("duel.anti-reach.cancel-threshold", 1));
+        return violations >= cancelThreshold;
+    }
+
+    private double allowedReach(Player attacker) {
+        double base = plugin.getConfig().getDouble("duel.anti-reach.max-distance", 3.35);
+        double pingPer100 = Math.max(0.0, plugin.getConfig().getDouble("duel.anti-reach.ping-leniency-per-100ms", 0.05));
+        double maxPingLeniency = Math.max(0.0, plugin.getConfig().getDouble("duel.anti-reach.max-ping-leniency", 0.30));
+        double pingLeniency = Math.min(maxPingLeniency, Math.max(0, attacker.getPing()) / 100.0 * pingPer100);
+        return base + pingLeniency;
+    }
+
+    private double reachDistance(Player attacker, Player victim) {
+        double expand = Math.max(0.0, plugin.getConfig().getDouble("duel.anti-reach.hitbox-leniency", 0.08));
+        BoundingBox box = victim.getBoundingBox().expand(expand);
+        org.bukkit.Location eye = attacker.getEyeLocation();
+        double x = clamp(eye.getX(), box.getMinX(), box.getMaxX());
+        double y = clamp(eye.getY(), box.getMinY(), box.getMaxY());
+        double z = clamp(eye.getZ(), box.getMinZ(), box.getMaxZ());
+        double dx = eye.getX() - x;
+        double dy = eye.getY() - y;
+        double dz = eye.getZ() - z;
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    private double clamp(double value, double min, double max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    private boolean isGoldenApple(ItemStack item) {
+        return item != null
+                && (item.getType() == Material.GOLDEN_APPLE
+                || item.getType() == Material.ENCHANTED_GOLDEN_APPLE);
+    }
+
+    private void scheduleGoldenAppleFallback(Player player, Duel duel, EquipmentSlot hand, Material type) {
+        cancelGoldenAppleFallback(player.getUniqueId());
+        int vanillaEatTicks = Math.max(1, plugin.getConfig().getInt("duel.fast-golden-apples.vanilla-eat-ticks", 32));
+        int graceTicks = Math.max(0, plugin.getConfig().getInt("duel.fast-golden-apples.fallback-grace-ticks", 2));
+        BukkitTask task = new org.bukkit.scheduler.BukkitRunnable() {
+            private int ticks;
+
+            @Override public void run() {
+                ticks++;
+                if (!canFallbackGoldenApple(player, duel, hand, type)) {
+                    goldenAppleFallbackTasks.remove(player.getUniqueId());
+                    cancel();
+                    return;
+                }
+                Boolean handRaised = isRaisingExpectedHand(player, hand);
+                if (ticks < vanillaEatTicks && Boolean.FALSE.equals(handRaised)) {
+                    goldenAppleFallbackTasks.remove(player.getUniqueId());
+                    cancel();
+                    return;
+                }
+                if (ticks < vanillaEatTicks + graceTicks) return;
+
+                goldenAppleFallbackTasks.remove(player.getUniqueId());
+                consumeFallbackGoldenApple(player, duel, hand, type);
+                cancel();
+            }
+        }.runTaskTimer(plugin, 1L, 1L);
+        goldenAppleFallbackTasks.put(player.getUniqueId(), task);
+    }
+
+    private void cancelGoldenAppleFallback(UUID uuid) {
+        BukkitTask task = goldenAppleFallbackTasks.remove(uuid);
+        if (task != null) task.cancel();
+    }
+
+    private boolean canFallbackGoldenApple(Player player, Duel duel, EquipmentSlot hand, Material type) {
+        if (player == null || !player.isOnline()) return false;
+        Duel active = plugin.getDuelManager().getDuel(player.getUniqueId());
+        if (active == null || !active.id().equals(duel.id()) || active.state() != DuelState.FIGHTING) return false;
+        if (active.spectators().contains(player.getUniqueId()) || !active.alive().contains(player.getUniqueId())) return false;
+        ItemStack current = itemInHand(player, hand);
+        return current != null && current.getType() == type && current.getAmount() > 0;
+    }
+
+    private ItemStack itemInHand(Player player, EquipmentSlot hand) {
+        return hand == EquipmentSlot.OFF_HAND
+                ? player.getInventory().getItemInOffHand()
+                : player.getInventory().getItemInMainHand();
+    }
+
+    private void consumeFallbackGoldenApple(Player player, Duel duel, EquipmentSlot hand, Material type) {
+        ItemStack current = hand == EquipmentSlot.OFF_HAND
+                ? player.getInventory().getItemInOffHand()
+                : player.getInventory().getItemInMainHand();
+        if (current == null || current.getType() != type || current.getAmount() <= 0) return;
+
+        if (hand == EquipmentSlot.OFF_HAND) {
+            player.getInventory().setItemInOffHand(decrementedHandItem(current));
+        } else {
+            player.getInventory().setItemInMainHand(decrementedHandItem(current));
+        }
+
+        int food = Math.min(20, player.getFoodLevel() + 4);
+        player.setFoodLevel(food);
+        player.setSaturation(Math.min(food, player.getSaturation() + 9.6f));
+        applyGoldenAppleEffects(player, type == Material.ENCHANTED_GOLDEN_APPLE);
+
+        if (plugin.getConfig().getBoolean("duel.fast-golden-apples.effects", true)) {
+            player.swingHand(hand);
+            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_GENERIC_EAT, 0.9f, 1.15f);
+            player.getWorld().spawnParticle(Particle.ITEM, player.getEyeLocation().add(0.0, -0.15, 0.0),
+                    12, 0.18, 0.18, 0.18, 0.02, new ItemStack(type));
+        }
+        player.updateInventory();
+        plugin.getDuelManager().scoreboard().update(duel);
+    }
+
+    private Boolean isRaisingExpectedHand(Player player, EquipmentSlot hand) {
+        try {
+            Method raisedMethod = player.getClass().getMethod("isHandRaised");
+            if (!(Boolean) raisedMethod.invoke(player)) return false;
+            Method handMethod = player.getClass().getMethod("getHandRaised");
+            Object raisedHand = handMethod.invoke(player);
+            if (raisedHand instanceof EquipmentSlot slot) return slot == hand;
+            return true;
+        } catch (ReflectiveOperationException | LinkageError ignored) {
+            return null;
+        }
+    }
+
+    private void applyGoldenAppleEffects(Player player, boolean enchanted) {
+        if (enchanted) {
+            player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 400, 1, true, true, true), true);
+            player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 2400, 3, true, true, true), true);
+            player.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 6000, 0, true, true, true), true);
+            player.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 6000, 0, true, true, true), true);
+            return;
+        }
+        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 100, 1, true, true, true), true);
+        player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 2400, 0, true, true, true), true);
     }
 
     private boolean sameBlock(org.bukkit.Location from, org.bukkit.Location to) {
@@ -583,6 +824,54 @@ public class DuelListener implements Listener {
 
     private boolean isFatal(EntityDamageEvent event, Player player) {
         return event.getFinalDamage() >= player.getHealth() + player.getAbsorptionAmount();
+    }
+
+    private boolean tryPopTotem(Player player, double incomingDamage) {
+        if (incomingDamage < player.getHealth() + player.getAbsorptionAmount()) return false;
+        if (!consumeTotem(player)) return false;
+
+        player.clearActivePotionEffects();
+        player.setHealth(Math.min(maxHealth(player), 1.0));
+        player.setAbsorptionAmount(8.0);
+        player.setFireTicks(0);
+        player.setFallDistance(0.0f);
+        player.setNoDamageTicks(0);
+        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 900, 1, true, true, true), true);
+        player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 100, 1, true, true, true), true);
+        player.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 800, 0, true, true, true), true);
+        player.playEffect(EntityEffect.PROTECTED_FROM_DEATH);
+        player.getWorld().playSound(player.getLocation(), Sound.ITEM_TOTEM_USE, 1.0f, 1.0f);
+        player.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, player.getLocation().add(0.0, 1.1, 0.0),
+                48, 0.45, 0.75, 0.45, 0.12);
+        player.updateInventory();
+        return true;
+    }
+
+    private boolean consumeTotem(Player player) {
+        ItemStack offhand = player.getInventory().getItemInOffHand();
+        if (offhand.getType() == Material.TOTEM_OF_UNDYING) {
+            player.getInventory().setItemInOffHand(decrementedHandItem(offhand));
+            return true;
+        }
+
+        ItemStack mainHand = player.getInventory().getItemInMainHand();
+        if (mainHand.getType() == Material.TOTEM_OF_UNDYING) {
+            player.getInventory().setItemInMainHand(decrementedHandItem(mainHand));
+            return true;
+        }
+        return false;
+    }
+
+    private ItemStack decrementedHandItem(ItemStack item) {
+        if (item.getAmount() <= 1) return new ItemStack(Material.AIR);
+        ItemStack remaining = item.clone();
+        remaining.setAmount(item.getAmount() - 1);
+        return remaining;
+    }
+
+    private double maxHealth(Player player) {
+        var attribute = player.getAttribute(Attribute.MAX_HEALTH);
+        return attribute == null ? 20.0 : attribute.getValue();
     }
 
     private void keepAliveForSpectator(Player player) {

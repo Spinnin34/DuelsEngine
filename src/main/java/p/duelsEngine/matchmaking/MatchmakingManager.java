@@ -43,6 +43,14 @@ public class MatchmakingManager {
 
     public boolean isQueued(UUID uuid) { return entries.containsKey(uuid); }
 
+    public QueueEntry entry(UUID uuid) { return entries.get(uuid); }
+
+    public int compatibleQueued(QueueEntry reference) {
+        if (reference == null) return 0;
+        MatchKey key = keyOf(reference);
+        return (int) entries.values().stream().filter(entry -> keyOf(entry).equals(key)).count();
+    }
+
     public boolean enqueue(Player player, DuelMode mode, KitType kitType, Kit kit) {
         return enqueue(player, mode, kitType, kit, null);
     }
@@ -75,13 +83,15 @@ public class MatchmakingManager {
             return false;
         }
         PlayerProfile prof = plugin.getProfileRepository().getCached(player.getUniqueId());
-        int elo = prof != null ? prof.getElo() : plugin.getConfig().getInt("elo.start", 100);
+        int elo = prof != null ? plugin.getRankManager().totalElo(prof)
+                : plugin.getConfig().getInt("elo.start", 100);
         MatchKey key = new MatchKey(mode, kitType, kit == null ? null : kit.id());
         boolean firstForKey = entries.values().stream().noneMatch(q -> keyOf(q).equals(key));
         String assignedGroupId = assignedGroupId(mode, key, groupId, firstForKey);
         QueueEntry entry = new QueueEntry(player.getUniqueId(), mode, kitType, kit, elo,
                 System.currentTimeMillis(), assignedGroupId);
         entries.put(player.getUniqueId(), entry);
+        notifyWebQueueChanged(player);
         if (firstForKey) announceFirstSearcher(player, entry);
         notifyGroupStatus(entry);
         warnIfNoConfiguredArena(player);
@@ -107,7 +117,8 @@ public class MatchmakingManager {
         if (duoGroup.isPresent()) {
             List<QueueEntry> group = new ArrayList<>(duoGroup.get());
             PlayerProfile prof = plugin.getProfileRepository().getCached(player.getUniqueId());
-            int elo = prof != null ? prof.getElo() : plugin.getConfig().getInt("elo.start", 100);
+            int elo = prof != null ? plugin.getRankManager().totalElo(prof)
+                    : plugin.getConfig().getInt("elo.start", 100);
             group.add(new QueueEntry(player.getUniqueId(), DuelMode.TWO_V_TWO,
                     group.get(0).kitType, group.get(0).kit, elo, System.currentTimeMillis(), group.get(0).groupId));
             group.sort(Comparator.comparingLong(q -> q.joinedAt));
@@ -139,9 +150,9 @@ public class MatchmakingManager {
                 teamA.add(player.getUniqueId());
                 teamB.add(q.uuid);
             }
-            var duel = plugin.getDuelManager().start(DuelMode.ONE_V_ONE, teamA, teamB,
-                    q.kitType, q.kit, null);
-            if (duel != null) {
+            boolean started = plugin.requestDuelStart(DuelMode.ONE_V_ONE, teamA, teamB,
+                    q.kitType, q.kit);
+            if (started) {
                 entries.remove(q.uuid);
                 player.sendActionBar(Messages.raw("<green>Duelo rapido encontrado."));
                 Player queued = Bukkit.getPlayer(q.uuid);
@@ -179,8 +190,10 @@ public class MatchmakingManager {
         for (UUID uuid : members) {
             Player member = Bukkit.getPlayer(uuid);
             PlayerProfile prof = plugin.getProfileRepository().getCached(uuid);
-            int elo = prof != null ? prof.getElo() : plugin.getConfig().getInt("elo.start", 100);
+            int elo = prof != null ? plugin.getRankManager().totalElo(prof)
+                    : plugin.getConfig().getInt("elo.start", 100);
             entries.put(uuid, new QueueEntry(uuid, DuelMode.TWO_V_TWO, kitType, kit, elo, now, leaderEntry.groupId));
+            if (member != null) notifyWebQueueChanged(member);
             if (member != null) Messages.sendRaw(member, "&aTu party ha entrado a cola rápida de &fDúos&a.");
         }
         if (firstForKey) announceFirstSearcher(leader, leaderEntry);
@@ -189,7 +202,14 @@ public class MatchmakingManager {
         return true;
     }
 
-    public boolean leave(UUID uuid) { return entries.remove(uuid) != null; }
+    public boolean leave(UUID uuid) {
+        boolean removed = entries.remove(uuid) != null;
+        if (removed) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null) notifyWebQueueChanged(player);
+        }
+        return removed;
+    }
 
     public int size() { return entries.size(); }
 
@@ -229,6 +249,8 @@ public class MatchmakingManager {
         for (QueueEntry q : entries.values()) {
             Player p = Bukkit.getPlayer(q.uuid);
             if (p == null) continue;
+            if (plugin.getDuelsWebOverlayService() != null
+                    && plugin.getDuelsWebOverlayService().usesWebOverlay(p)) continue;
             int waited = (int) ((now - q.joinedAt) / 1000L);
             int range = Math.min(maxRange, initialRange + (waited / Math.max(1, stepSec)) * step);
             String groupProgress = groupProgress(q);
@@ -271,7 +293,9 @@ public class MatchmakingManager {
     }
 
     private void warnIfNoConfiguredArena(Player player) {
-        boolean hasConfiguredArena = plugin.getArenaManager().all().stream().anyMatch(a -> a.isComplete());
+        boolean hasConfiguredArena = plugin.getTransferManager() != null
+                && plugin.getTransferManager().shouldDispatch(DuelMode.ONE_V_ONE)
+                || plugin.getArenaManager().all().stream().anyMatch(a -> a.isComplete());
         if (!hasConfiguredArena) Messages.send(player, "arena-none-available");
     }
 
@@ -281,7 +305,9 @@ public class MatchmakingManager {
         int stepSec = Math.max(1, plugin.getConfig().getInt("matchmaking.range-step-seconds", 5));
         int maxRange = plugin.getConfig().getInt("matchmaking.max-range", 1000);
         int forceAfter = plugin.getConfig().getInt("matchmaking.force-match-after-seconds", 45);
-        boolean hasFreeArena = plugin.getArenaManager().all().stream()
+        boolean hasFreeArena = plugin.getTransferManager() != null
+                && plugin.getTransferManager().shouldDispatch(DuelMode.ONE_V_ONE)
+                || plugin.getArenaManager().all().stream()
                 .anyMatch(a -> a.isComplete() && !a.isInUse());
         if (!hasFreeArena) return;
 
@@ -316,8 +342,8 @@ public class MatchmakingManager {
                     for (int k = 0; k < teamSize; k++) teamA.add(group.get(k).uuid);
                     for (int k = teamSize; k < needed; k++) teamB.add(group.get(k).uuid);
                     QueueEntry first = group.get(0);
-                    var duel = plugin.getDuelManager().start(mode, teamA, teamB, first.kitType, first.kit, null);
-                    if (duel != null) {
+                    boolean started = plugin.requestDuelStart(mode, teamA, teamB, first.kitType, first.kit);
+                    if (started) {
                         for (QueueEntry q : group) entries.remove(q.uuid);
                     }
                     i += needed;
@@ -376,8 +402,8 @@ public class MatchmakingManager {
         for (int i = 0; i < teamSize; i++) teamA.add(group.get(i).uuid);
         for (int i = teamSize; i < needed; i++) teamB.add(group.get(i).uuid);
         QueueEntry first = group.get(0);
-        var duel = plugin.getDuelManager().start(mode, teamA, teamB, first.kitType, first.kit, null);
-        if (duel == null) return false;
+        boolean started = plugin.requestDuelStart(mode, teamA, teamB, first.kitType, first.kit);
+        if (!started) return false;
         for (QueueEntry q : group) entries.remove(q.uuid);
         return true;
     }
@@ -394,7 +420,7 @@ public class MatchmakingManager {
     private void announceFirstSearcher(Player searcher, QueueEntry entry) {
         String command = "/duel joinqueue " + modeArgument(entry.mode) + " "
                 + entry.kitType.name() + " " + kitArgument(entry) + " " + entry.groupId;
-        String kitName = entry.kit == null ? entry.kitType.name() : entry.kit.displayName();
+        String kitName = entry.kit == null ? entry.kitType.name() : entry.kit.promoDisplayName();
         for (Player online : Bukkit.getOnlinePlayers()) {
             if (online.equals(searcher)
                     || plugin.getDuelManager().isInDuel(online.getUniqueId())
@@ -403,6 +429,15 @@ public class MatchmakingManager {
                     + " <gray>está buscando <yellow>" + entry.mode.displayName() + "<gray>. ");
             online.sendMessage(Clickable.button("[ENTRAR A LA COLA]", command,
                     "Unirte a " + entry.mode.displayName() + " con " + kitName, "<green>"));
+        }
+        if (plugin.getDuelsWebOverlayService() != null) {
+            plugin.getDuelsWebOverlayService().announceQueueSearch(searcher, entry);
+        }
+    }
+
+    private void notifyWebQueueChanged(Player player) {
+        if (plugin.getDuelsWebOverlayService() != null) {
+            plugin.getDuelsWebOverlayService().onQueueChanged(player);
         }
     }
 

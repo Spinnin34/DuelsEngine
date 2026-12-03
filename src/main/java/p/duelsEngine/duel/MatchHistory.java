@@ -4,14 +4,15 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Buffer en memoria con los últimos N duelos jugados por cada jugador.
- * Pensado para mostrar en la GUI sin pegar a la BBDD continuamente.
+ * Modelo compartido del historial persistido en base de datos.
  */
 public class MatchHistory {
 
     public record Entry(long endedAt, String mode, boolean won, boolean draw,
                         String opponent, int eloDelta, long durationMs,
-                        int hits, double damage, String arena) {}
+                        int hits, double damage, String arena, String kit,
+                        int kills, int longestCombo, int criticalHits,
+                        double damageTaken) {}
 
     private final int maxPerPlayer;
     private final Map<UUID, Deque<Entry>> map = new ConcurrentHashMap<>();

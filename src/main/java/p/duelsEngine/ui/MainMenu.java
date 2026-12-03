@@ -78,7 +78,7 @@ public class MainMenu extends Menu {
         set(38, new ItemBuilder(Material.WRITABLE_BOOK)
                         .name("<#5fc8ff><b>Historial de Duelos</b>")
                         .lore("<gray>Revisa tus últimos duelos.").build(),
-                (p, t) -> { Sounds.click(p); new HistoryMenu(plugin(), p).open(p); });
+                (p, t) -> { Sounds.click(p); HistoryMenu.openFromDatabase(plugin(), p); });
 
         set(40, new ItemBuilder(Material.CLOCK)
                         .name("<#ffd700><b>Duelo Rápido</b>")

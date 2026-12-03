@@ -18,6 +18,7 @@ import p.duelsEngine.arena.Arena;
 import p.duelsEngine.database.entity.DuelRecord;
 import p.duelsEngine.database.entity.PlayerProfile;
 import p.duelsEngine.elo.EloCalculator;
+import p.duelsEngine.elo.EloSettings;
 import p.duelsEngine.kit.Kit;
 import p.duelsEngine.kit.KitType;
 import p.duelsEngine.practice.PracticeDifficulty;
@@ -55,7 +56,10 @@ public class DuelManager {
     public Duel getDuel(UUID player) { return activeByPlayer.get(player); }
     public Duel duelById(UUID id) { return activeById.get(id); }
     public Collection<Duel> activeDuels() { return activeById.values(); }
-    public boolean isInDuel(UUID player) { return activeByPlayer.containsKey(player); }
+    public boolean isInDuel(UUID player) {
+        return activeByPlayer.containsKey(player)
+                || (plugin.getTransferManager() != null && plugin.getTransferManager().isInTransit(player));
+    }
     public PlayerSnapshot consumePendingRestore(UUID uuid) { return pendingRestore.remove(uuid); }
     public UUID lastOpponentOf(UUID uuid) { return lastOpponent.get(uuid); }
 
@@ -71,16 +75,47 @@ public class DuelManager {
         PlayerSnapshot snap = pendingRestore.remove(uuid);
         if (snap == null) return false;
         Duel duel = activeByPlayer.remove(uuid);
-        if (duel != null) duel.snapshots().remove(uuid);
+        if (duel != null) {
+            duel.removeSpectator(uuid);
+            duel.snapshots().remove(uuid);
+        }
         scoreboard.remove(player);
         if (plugin.getEnemyHealthBar() != null) plugin.getEnemyHealthBar().clearFor(player);
         player.removePotionEffect(PotionEffectType.GLOWING);
         snap.restore(player);
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (player.isOnline()) snap.restore(player);
+        });
+        return true;
+    }
+
+    public boolean handleSpectatorQuit(Player viewer) {
+        UUID uuid = viewer.getUniqueId();
+        Duel duel = activeByPlayer.get(uuid);
+        if (duel == null || !duel.spectators().contains(uuid)) return false;
+        PlayerSnapshot snap = duel.snapshots().remove(uuid);
+        if (snap != null) pendingRestore.put(uuid, snap);
+        duel.removeSpectator(uuid);
+        activeByPlayer.remove(uuid);
+        scoreboard.remove(viewer);
+        if (plugin.getEnemyHealthBar() != null) plugin.getEnemyHealthBar().clearFor(viewer);
+        viewer.removePotionEffect(PotionEffectType.GLOWING);
         return true;
     }
 
     public Duel start(DuelMode mode, List<UUID> teamA, List<UUID> teamB,
                       KitType kitType, Kit predefinedKit, Arena requested) {
+        return startInternal(mode, teamA, teamB, kitType, predefinedKit, requested, false);
+    }
+
+    public Duel startTransferred(DuelMode mode, List<UUID> teamA, List<UUID> teamB,
+                                 KitType kitType, Kit predefinedKit, Arena requested) {
+        return startInternal(mode, teamA, teamB, kitType, predefinedKit, requested, true);
+    }
+
+    private Duel startInternal(DuelMode mode, List<UUID> teamA, List<UUID> teamB,
+                               KitType kitType, Kit predefinedKit, Arena requested,
+                               boolean preserveTransferredLoadouts) {
         if (!canStart(mode, teamA, teamB, kitType, predefinedKit)) return null;
         teamB = safeTeam(teamB);
         Arena arena = requested;
@@ -110,10 +145,13 @@ public class DuelManager {
         }
 
         if (mode.isFreeForAll()) {
-            prepareFreeForAll(duel, arena, kitType, predefinedKit, mirrorBase);
+            prepareFreeForAll(duel, arena, kitType, predefinedKit, mirrorBase,
+                    preserveTransferredLoadouts);
         } else {
-            prepareTeam(duel, teamA, arena.spawnGroup1(), kitType, predefinedKit, mirrorBase);
-            prepareTeam(duel, teamB, arena.spawnGroup2(), kitType, predefinedKit, mirrorBase);
+            prepareTeam(duel, teamA, arena.spawnGroup1(), kitType, predefinedKit, mirrorBase,
+                    preserveTransferredLoadouts);
+            prepareTeam(duel, teamB, arena.spawnGroup2(), kitType, predefinedKit, mirrorBase,
+                    preserveTransferredLoadouts);
         }
 
         // Sidebar por jugador
@@ -141,13 +179,27 @@ public class DuelManager {
             lastOpponent.put(teamB.get(0), teamA.get(0));
         }
 
+        if (plugin.getTransferManager() != null) plugin.getTransferManager().bindStartingDuel(duel);
         Bukkit.getPluginManager().callEvent(new DuelStartEvent(duel));
-        startCountdown(duel);
+        if (duel.state() == DuelState.PREPARING) {
+            startCountdown(duel);
+        }
         return duel;
     }
 
     public Duel startPractice(Player player, PracticeDifficulty difficulty, KitType kitType,
                               Kit predefinedKit, Arena requested) {
+        return startPracticeInternal(player, difficulty, kitType, predefinedKit, requested, false);
+    }
+
+    public Duel startPracticeTransferred(Player player, PracticeDifficulty difficulty, KitType kitType,
+                                         Kit predefinedKit, Arena requested) {
+        return startPracticeInternal(player, difficulty, kitType, predefinedKit, requested, true);
+    }
+
+    private Duel startPracticeInternal(Player player, PracticeDifficulty difficulty, KitType kitType,
+                                       Kit predefinedKit, Arena requested,
+                                       boolean preserveTransferredLoadout) {
         if (player == null || !player.isOnline() || difficulty == null || kitType == null) return null;
         if (activeByPlayer.containsKey(player.getUniqueId())) {
             Messages.send(player, "already-in-duel");
@@ -170,7 +222,9 @@ public class DuelManager {
         UUID playerId = player.getUniqueId();
         UUID botId = UUID.randomUUID();
         ItemSnapshotPair playerItems = snapshotItems(player);
-        ItemSnapshotPair botItems = botItems(player, kitType, predefinedKit, playerItems);
+        ItemSnapshotPair botItems = preserveTransferredLoadout
+                ? playerItems
+                : botItems(player, kitType, predefinedKit, playerItems);
 
         Duel duel = new Duel(DuelMode.PRACTICE, arena, List.of(playerId), List.of(botId), kitType, predefinedKit);
         duel.setParticipantName(botId, plugin.getPracticeManager().botName(difficulty));
@@ -187,7 +241,8 @@ public class DuelManager {
             duel.arena().release();
             return null;
         }
-        preparePlayer(duel, playerId, arena.spawnGroup1(), 0, kitType, predefinedKit, mirror);
+        preparePlayer(duel, playerId, arena.spawnGroup1(), 0, kitType, predefinedKit, mirror,
+                preserveTransferredLoadout);
 
         scoreboard.apply(duel, player);
         player.showTitle(Title.title(
@@ -197,8 +252,11 @@ public class DuelManager {
                 Title.Times.times(Duration.ofMillis(150), Duration.ofMillis(1500), Duration.ofMillis(300))));
         player.playSound(player.getLocation(), Sound.UI_TOAST_IN, 0.8f, 1.4f);
 
+        if (plugin.getTransferManager() != null) plugin.getTransferManager().bindStartingDuel(duel);
         Bukkit.getPluginManager().callEvent(new DuelStartEvent(duel));
-        startCountdown(duel);
+        if (duel.state() == DuelState.PREPARING) {
+            startCountdown(duel);
+        }
         return duel;
     }
 
@@ -292,29 +350,34 @@ public class DuelManager {
     }
 
     private void prepareTeam(Duel duel, List<UUID> team, Location spawn,
-                             KitType kitType, Kit predefined, ItemSnapshotPair mirror) {
+                             KitType kitType, Kit predefined, ItemSnapshotPair mirror,
+                             boolean preserveTransferredLoadouts) {
         int idx = 0;
         for (UUID uuid : team) {
-            preparePlayer(duel, uuid, spawn, idx, kitType, predefined, mirror);
+            preparePlayer(duel, uuid, spawn, idx, kitType, predefined, mirror,
+                    preserveTransferredLoadouts);
             idx++;
         }
     }
 
     private void prepareFreeForAll(Duel duel, Arena arena, KitType kitType,
-                                   Kit predefined, ItemSnapshotPair mirror) {
+                                   Kit predefined, ItemSnapshotPair mirror,
+                                   boolean preserveTransferredLoadouts) {
         int idx = 0;
         for (UUID uuid : duel.allParticipants()) {
             Location spawn = (idx % 2 == 0 || arena.spawnGroup2() == null)
                     ? arena.spawnGroup1()
                     : arena.spawnGroup2();
             if (spawn == null) spawn = arena.spawnGroup2();
-            preparePlayer(duel, uuid, spawn, idx / 2, kitType, predefined, mirror);
+            preparePlayer(duel, uuid, spawn, idx / 2, kitType, predefined, mirror,
+                    preserveTransferredLoadouts);
             idx++;
         }
     }
 
     private void preparePlayer(Duel duel, UUID uuid, Location spawn, int offsetIndex,
-                               KitType kitType, Kit predefined, ItemSnapshotPair mirror) {
+                               KitType kitType, Kit predefined, ItemSnapshotPair mirror,
+                               boolean preserveTransferredLoadout) {
         Player p = Bukkit.getPlayer(uuid);
         if (p == null) return;
         PlayerSnapshot snap = PlayerSnapshot.of(p);
@@ -324,7 +387,7 @@ public class DuelManager {
 
         Location sp = safeSpawn(offsetSpawn(spawn, offsetIndex));
         if (sp != null && sp.getWorld() != null) sp.getChunk().load();
-        p.teleportAsync(sp);
+        p.teleport(sp);
         p.setGameMode(GameMode.SURVIVAL);
         var maxHealth = p.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
         if (maxHealth != null) p.setHealth(maxHealth.getValue());
@@ -334,7 +397,11 @@ public class DuelManager {
         p.getActivePotionEffects().forEach(e -> p.removePotionEffect(e.getType()));
 
         switch (kitType) {
-            case PREDEFINED -> { if (predefined != null) plugin.getKitManager().applyTo(p, predefined); }
+            case PREDEFINED -> {
+                if (!preserveTransferredLoadout && predefined != null) {
+                    plugin.getKitManager().applyTo(p, predefined);
+                }
+            }
             case MIRROR -> {
                 if (mirror != null) {
                     p.getInventory().clear();
@@ -390,13 +457,20 @@ public class DuelManager {
             activeBars.remove(duel.id());
             if (duel.state() == DuelState.ABORTED || duel.state() == DuelState.FINISHED) return;
             duel.setState(DuelState.FIGHTING);
+            if (plugin.getDuelsWebOverlayService() != null) {
+                plugin.getDuelsWebOverlayService().onFightStarted(duel);
+            }
             for (UUID u : duel.allParticipants()) {
                 if (isPracticeBot(duel, u)) continue;
                 Player p = Bukkit.getPlayer(u);
                 if (p == null) continue;
                 p.showTitle(Title.title(Messages.raw("<green><bold>¡LUCHA!"), Component.empty(),
                         Title.Times.times(Duration.ofMillis(100), Duration.ofMillis(800), Duration.ofMillis(200))));
-                p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 1f, 1.5f);
+                boolean customCountdown = plugin.getDuelsWebOverlayService() != null
+                        && plugin.getDuelsWebOverlayService().usesCustomSounds(p);
+                if (!customCountdown) {
+                    p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 1f, 1.5f);
+                }
             }
             scoreboard.update(duel);
         });
@@ -415,7 +489,9 @@ public class DuelManager {
                                 Messages.raw("<yellow><bold>" + remaining),
                                 Messages.raw("<gray>Prepárate..."),
                                 Title.Times.times(Duration.ZERO, Duration.ofMillis(900), Duration.ofMillis(100))));
-                        Sounds.countdown(p, remaining);
+                        boolean handledByWebAudio = plugin.getDuelsWebOverlayService() != null
+                                && plugin.getDuelsWebOverlayService().playCountdownSound(p, remaining);
+                        if (!handledByWebAudio) Sounds.countdown(p, remaining);
                     }
                 }
                 remaining--;
@@ -428,6 +504,9 @@ public class DuelManager {
         Duel duel = activeByPlayer.get(uuid);
         if (duel == null || duel.state() != DuelState.FIGHTING) return;
         if (!duel.removeAlive(uuid)) return;
+        if (plugin.getDuelsWebOverlayService() != null) {
+            plugin.getDuelsWebOverlayService().onPlayerEliminated(duel, uuid);
+        }
         Player p = Bukkit.getPlayer(uuid);
         if (p != null && !isPracticeBot(duel, uuid)) {
             p.setGameMode(GameMode.SPECTATOR);
@@ -449,9 +528,38 @@ public class DuelManager {
         else if (bDead) end(duel, duel.teamA(), false);
     }
 
+    /** Fuerza una derrota cuando un participante abandona el duelo. */
+    public boolean forfeit(UUID uuid) {
+        Duel duel = activeByPlayer.get(uuid);
+        if (duel == null || duel.spectators().contains(uuid)) return false;
+        if (duel.state() == DuelState.ENDING || duel.state() == DuelState.FINISHED
+                || duel.state() == DuelState.ABORTED) {
+            return false;
+        }
+        if (!duel.contains(uuid)) return false;
+
+        duel.removeAlive(uuid);
+        scoreboard.update(duel);
+
+        if (duel.mode().isFreeForAll()) {
+            List<UUID> alive = new ArrayList<>(duel.alive());
+            if (alive.isEmpty()) end(duel, null, true);
+            else if (alive.size() == 1) end(duel, alive, false);
+            return true;
+        }
+
+        List<UUID> winners = duel.oppositeTeam(uuid);
+        if (winners == null || winners.isEmpty()) end(duel, null, true);
+        else end(duel, winners, false);
+        return true;
+    }
+
     /** Finaliza el duelo aplicando ELO, restaurando snapshots y limpiando arena. */
     public void end(Duel duel, List<UUID> winners, boolean draw) {
         if (!duel.tryEnd()) return;
+        duel.cancelCountdownTask();
+        CountdownBossBar bar = activeBars.remove(duel.id());
+        if (bar != null) bar.cancel();
         duel.setState(DuelState.ENDING);
         duel.setWinnerTeam(winners);
 
@@ -462,8 +570,8 @@ public class DuelManager {
         if (duel.mode().isRanked() && !draw && winners != null && !winners.isEmpty() && !losers.isEmpty()) {
             eloDeltas = applyElo(duel, winners, losers);
         }
-        // Incrementar contadores W/L/D (salvo práctica contra bots).
-        if (!duel.mode().isPractice()) {
+        // Incrementar contadores W/L/D solo en modos ranked.
+        if (duel.mode().isRanked()) {
             for (UUID u : duel.allParticipants()) {
                 PlayerProfile prof = plugin.getProfileRepository().getCached(u);
                 if (prof == null) continue;
@@ -473,6 +581,15 @@ public class DuelManager {
                 plugin.getProfileRepository().save(prof);
             }
         }
+        if (duel.mode().isRanked()) {
+            plugin.getProfileRepository().saveKitRankResult(
+                    duel.mode().name(),
+                    kitScope(duel),
+                    draw ? duel.allParticipants() : winners,
+                    draw ? List.of() : losers,
+                    draw,
+                    winnerKitBonuses(duel, winners));
+        }
 
         // Mensajes y feedback final
         for (UUID u : duel.allParticipants()) {
@@ -480,16 +597,18 @@ public class DuelManager {
             Player p = Bukkit.getPlayer(u);
             if (p == null) continue;
             boolean won = winners != null && winners.contains(u);
+            boolean customResultSound = plugin.getDuelsWebOverlayService() != null
+                    && plugin.getDuelsWebOverlayService().usesCustomSounds(p);
             int playerEloDelta = eloDeltas.getOrDefault(u, 0);
             if (draw) {
                 Messages.send(p, "duel-draw");
             } else if (won) {
-                Sounds.win(p);
+                if (!customResultSound) Sounds.win(p);
                 Messages.send(p, "duel-won", Map.of(
                         "opponent", namesOf(duel, losers),
                         "elo", String.valueOf(Math.max(0, playerEloDelta))));
             } else {
-                Sounds.lose(p);
+                if (!customResultSound) Sounds.lose(p);
                 Messages.send(p, "duel-lost", Map.of(
                         "opponent", namesOf(duel, winners),
                         "elo", String.valueOf(playerEloDelta)));
@@ -503,45 +622,28 @@ public class DuelManager {
                 if (won) streak = streakTracker.onWin(u);
                 else { streakTracker.onLoss(u); streak = 0; }
                 String title = StreakNames.winStreak(streak);
-                if (won && title != null) {
+                boolean usesWebResult = plugin.getDuelsWebOverlayService() != null
+                        && plugin.getDuelsWebOverlayService().usesWebOverlay(p);
+                if (won && title != null && !usesWebResult) {
                     p.showTitle(net.kyori.adventure.title.Title.title(
                             Messages.raw(title),
                             Messages.raw("<gray>Racha de victorias"),
                             net.kyori.adventure.title.Title.Times.times(
                                     Duration.ofMillis(200), Duration.ofMillis(2200), Duration.ofMillis(400))));
-                    p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1.6f);
+                    if (!customResultSound) {
+                        p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1.6f);
+                    }
                 }
             }
 
-            // Match history
-            if (!duel.mode().isPractice()) {
-                List<UUID> opp = won ? losers : winners;
-                String oppName = (opp == null || opp.isEmpty()) ? "?" : namesOf(duel, opp);
-                var stats = duel.stats().of(u);
-                plugin.getMatchHistory().push(u, new MatchHistory.Entry(
-                        System.currentTimeMillis(), duel.mode().displayName(), won, draw,
-                        oppName, playerEloDelta,
-                        System.currentTimeMillis() - duel.startTime(),
-                        stats.hits.get(), stats.damageDealt.sum(), duel.arena().displayName()));
-            }
         }
 
-        // Persistir registro
-        if (!duel.mode().isPractice() && winners != null && !winners.isEmpty() && !losers.isEmpty()) {
-            Map<UUID, Integer> finalEloDeltas = eloDeltas;
-            int recordEloDelta = winners.stream()
-                    .mapToInt(u -> Math.max(0, finalEloDeltas.getOrDefault(u, 0)))
-                    .max()
-                    .orElse(0);
-            DuelRecord record = new DuelRecord(
-                    winners.get(0), losers.get(0), duel.mode().displayName(),
-                    duel.predefinedKit() != null ? duel.predefinedKit().id() : duel.kitType().name(),
-                    duel.arena().id(), recordEloDelta,
-                    System.currentTimeMillis() - duel.startTime());
-            plugin.getProfileRepository().saveRecord(record);
+        // Persistir registro solo para partidas ranked visibles en historial/web.
+        if (duel.mode().isRanked()) {
+            persistDuelRecord(duel, winners, losers, draw, eloDeltas);
         }
 
-        Bukkit.getPluginManager().callEvent(new DuelEndEvent(duel, winners, losers, draw));
+        Bukkit.getPluginManager().callEvent(new DuelEndEvent(duel, winners, losers, draw, eloDeltas));
 
         int delay = plugin.getConfig().getInt("duel.end-delay-seconds", 4) * 20;
         Bukkit.getScheduler().runTaskLater(plugin, () -> cleanup(duel), delay);
@@ -555,8 +657,11 @@ public class DuelManager {
         // Bonus por upset (vencer a alguien con más ELO).
         double mult = p.duelsEngine.elo.EloBonus.upsetMultiplier(avgWinner, avgLoser);
         double globalMultiplier = plugin.getConfig().getDouble("duel.elo-multiplier", 1.35);
+        double scopedMultiplier = EloSettings.duelMultiplier(plugin.getConfig(), duel.mode().name(),
+                duel.kitType().name(), duel.predefinedKit() == null ? null : duel.predefinedKit().id());
         int minimumDelta = plugin.getConfig().getInt("duel.min-elo-change", 3);
-        delta = Math.max(minimumDelta, (int) Math.round(delta * mult * globalMultiplier));
+        delta = Math.max(minimumDelta, (int) Math.round(delta * mult * globalMultiplier * scopedMultiplier));
+        int lossDelta = eloLossDelta(delta);
         Map<UUID, Integer> deltas = new HashMap<>();
         for (UUID u : winners) {
             int playerDelta = delta + killEloBonus(duel, u, winners);
@@ -564,11 +669,87 @@ public class DuelManager {
             deltas.put(u, playerDelta);
         }
         for (UUID u : losers) {
-            int playerDelta = -delta;
+            int playerDelta = -lossDelta;
             updateElo(u, playerDelta);
             deltas.put(u, playerDelta);
         }
         return deltas;
+    }
+
+    private int eloLossDelta(int winnerDelta) {
+        double lossMultiplier = plugin.getConfig().getDouble("duel.elo-loss-multiplier", 0.78);
+        int maxLoss = plugin.getConfig().getInt("duel.max-elo-loss", 38);
+        int profitMargin = Math.max(0, plugin.getConfig().getInt("duel.min-elo-profit-margin", 8));
+        int loss = (int) Math.round(winnerDelta * Math.max(0.0, lossMultiplier));
+        loss = Math.max(1, loss);
+        if (maxLoss > 0) loss = Math.min(loss, maxLoss);
+        int maxLossForProfit = Math.max(1, winnerDelta - profitMargin);
+        return Math.min(loss, maxLossForProfit);
+    }
+
+    private void persistDuelRecord(Duel duel, List<UUID> winners, List<UUID> losers,
+                                   boolean draw, Map<UUID, Integer> eloDeltas) {
+        List<UUID> safeWinners = draw || winners == null ? List.of() : List.copyOf(winners);
+        List<UUID> safeLosers = draw ? List.of() : List.copyOf(losers);
+        List<UUID> participants = duel.allParticipants();
+        int recordEloDelta = safeWinners.stream()
+                .mapToInt(u -> Math.max(0, eloDeltas.getOrDefault(u, 0)))
+                .max()
+                .orElse(0);
+
+        DuelRecord record = new DuelRecord(
+                safeWinners.isEmpty() ? null : safeWinners.get(0),
+                safeLosers.isEmpty() ? null : safeLosers.get(0),
+                duel.mode().displayName(),
+                duel.predefinedKit() != null ? duel.predefinedKit().id() : duel.kitType().name(),
+                duel.arena().id(),
+                recordEloDelta,
+                System.currentTimeMillis() - duel.startTime());
+        record.setDraw(draw);
+        record.setWinnerUuids(joinUuids(safeWinners));
+        record.setLoserUuids(joinUuids(safeLosers));
+        record.setWinnerNames(joinNames(duel, safeWinners));
+        record.setLoserNames(joinNames(duel, safeLosers));
+        record.setParticipantUuids(joinUuids(participants));
+        record.setParticipantNames(joinNames(duel, participants));
+        record.setEloDeltas(encodeInts(participants, uuid -> eloDeltas.getOrDefault(uuid, 0)));
+        record.setHits(encodeInts(participants, uuid -> duel.stats().of(uuid).hits.get()));
+        record.setDamageDealt(encodeDoubles(participants, uuid -> duel.stats().of(uuid).damageDealt.sum()));
+        record.setDamageTaken(encodeDoubles(participants, uuid -> duel.stats().of(uuid).damageTaken.sum()));
+        record.setHealthRemaining(encodeDoubles(participants, uuid -> remainingHealth(uuid, safeWinners, draw)));
+        record.setKills(encodeInts(participants, uuid -> duel.stats().of(uuid).kills.get()));
+        record.setLongestCombo(encodeInts(participants, uuid -> duel.stats().of(uuid).longestCombo.get()));
+        record.setCriticalHits(encodeInts(participants, uuid -> duel.stats().of(uuid).criticalHits.get()));
+        plugin.getProfileRepository().saveRecord(record);
+    }
+
+    private double remainingHealth(UUID uuid, List<UUID> winners, boolean draw) {
+        Player player = Bukkit.getPlayer(uuid);
+        if (player == null || player.isDead()) return 0.0;
+        if (!draw && !winners.contains(uuid)) return 0.0;
+        return Math.max(0.0, Math.min(player.getHealth(), player.getMaxHealth()));
+    }
+
+    private String joinUuids(List<UUID> uuids) {
+        if (uuids == null || uuids.isEmpty()) return "";
+        return uuids.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(","));
+    }
+
+    private String joinNames(Duel duel, List<UUID> uuids) {
+        if (uuids == null || uuids.isEmpty()) return "";
+        return uuids.stream().map(duel::participantName).collect(java.util.stream.Collectors.joining("|"));
+    }
+
+    private String encodeInts(List<UUID> uuids, java.util.function.Function<UUID, Integer> value) {
+        return uuids.stream()
+                .map(uuid -> uuid + ":" + value.apply(uuid))
+                .collect(java.util.stream.Collectors.joining(","));
+    }
+
+    private String encodeDoubles(List<UUID> uuids, java.util.function.Function<UUID, Double> value) {
+        return uuids.stream()
+                .map(uuid -> uuid + ":" + String.format(Locale.ROOT, "%.2f", value.apply(uuid)))
+                .collect(java.util.stream.Collectors.joining(","));
     }
 
     private int killEloBonus(Duel duel, UUID winner, List<UUID> winners) {
@@ -580,24 +761,40 @@ public class DuelManager {
         return Math.min(maxBonus, kills * perKill);
     }
 
+    private Map<UUID, Integer> winnerKitBonuses(Duel duel, List<UUID> winners) {
+        if (winners == null || winners.isEmpty()) return Map.of();
+        Map<UUID, Integer> bonuses = new HashMap<>();
+        for (UUID winner : winners) {
+            int bonus = killEloBonus(duel, winner, winners);
+            if (bonus > 0) bonuses.put(winner, bonus);
+        }
+        return bonuses;
+    }
+
+    private String kitScope(Duel duel) {
+        return duel.predefinedKit() != null ? duel.predefinedKit().id() : duel.kitType().name();
+    }
+
     private int eloOf(UUID u) {
         PlayerProfile p = plugin.getProfileRepository().getCached(u);
-        return p == null ? plugin.getConfig().getInt("elo.start", 100) : p.getElo();
+        return p == null ? plugin.getConfig().getInt("elo.start", 100)
+                : plugin.getRankManager().totalElo(p);
     }
 
     private void updateElo(UUID u, int delta) {
         PlayerProfile profile = plugin.getProfileRepository().getCached(u);
         if (profile == null) return;
-        int old = profile.getElo();
+        int old = plugin.getRankManager().totalElo(profile);
         boolean rankUp = plugin.getRankManager().applyEloDelta(profile, delta);
+        int current = plugin.getRankManager().totalElo(profile);
         plugin.getProfileRepository().save(profile);
-        Bukkit.getPluginManager().callEvent(new EloChangeEvent(u, old, profile.getElo(), rankUp));
+        Bukkit.getPluginManager().callEvent(new EloChangeEvent(u, old, current, rankUp));
         if (rankUp) {
             Player p = Bukkit.getPlayer(u);
             if (p != null) {
                 Messages.send(p, "rank-up", Map.of(
                         "rank", plugin.getRankManager().rankOf(profile).displayName(),
-                        "elo", String.valueOf(profile.getElo())));
+                        "elo", String.valueOf(current)));
                 Sounds.rankUp(p);
             }
         }
@@ -614,6 +811,8 @@ public class DuelManager {
     }
 
     public void cleanup(Duel duel) {
+        if (duel == null || !duel.tryCleanup()) return;
+        boolean aborted = duel.state() == DuelState.ABORTED;
         duel.cancelCountdownTask();
 
         CountdownBossBar bar = activeBars.remove(duel.id());
@@ -629,45 +828,77 @@ public class DuelManager {
             }
         }
         if (plugin.getConfig().getBoolean("arenas.cleanup-entities", true)) {
-            cleanupDuelEntities(duel);
+            try {
+                cleanupDuelEntities(duel);
+            } catch (RuntimeException ex) {
+                plugin.getLogger().warning("No se pudieron limpiar todas las entidades de "
+                        + duel.arena().id() + ": " + ex.getMessage());
+            }
         }
-        if (plugin.getPracticeManager() != null) plugin.getPracticeManager().removeForDuel(duel);
+        if (plugin.getPracticeManager() != null) {
+            try {
+                plugin.getPracticeManager().removeForDuel(duel);
+            } catch (RuntimeException ex) {
+                plugin.getLogger().warning("No se pudo retirar el bot de práctica: " + ex.getMessage());
+            }
+        }
 
         // Restaurar a participantes y a espectadores
+        boolean remoteDuel = plugin.getTransferManager() != null
+                && plugin.getTransferManager().ownsTransferredDuel(duel);
         Set<UUID> all = new HashSet<>(duel.allParticipants());
         all.addAll(duel.spectators());
         for (UUID u : all) {
             activeByPlayer.remove(u);
             if (isPracticeBot(duel, u)) continue;
-            Player p = Bukkit.getPlayer(u);
-            if (p != null) {
-                scoreboard.remove(p);
-                if (plugin.getEnemyHealthBar() != null) plugin.getEnemyHealthBar().clearFor(p);
-                p.removePotionEffect(PotionEffectType.GLOWING);
-            }
-            PlayerSnapshot snap = duel.snapshots().get(u);
-            if (snap == null) continue;
-            if (p == null || !p.isOnline()) {
-                pendingRestore.put(u, snap);
-            } else {
-                snap.restore(p);
+            try {
+                Player p = Bukkit.getPlayer(u);
+                if (p != null) {
+                    scoreboard.remove(p);
+                    if (plugin.getEnemyHealthBar() != null) plugin.getEnemyHealthBar().clearFor(p);
+                    p.removePotionEffect(PotionEffectType.GLOWING);
+                }
+                PlayerSnapshot snap = duel.snapshots().get(u);
+                if (snap == null) continue;
+                if (p == null || !p.isOnline()) {
+                    if (!remoteDuel) pendingRestore.put(u, snap);
+                }
+                else snap.restore(p);
+            } catch (RuntimeException ex) {
+                PlayerSnapshot fallback = duel.snapshots().get(u);
+                if (!remoteDuel && fallback != null) pendingRestore.put(u, fallback);
+                plugin.getLogger().warning("No se pudo restaurar completamente al jugador " + u
+                        + ": " + ex.getMessage());
             }
         }
+        activeById.remove(duel.id());
+        duel.arena().release();
+
         // Auto-requeue (si está activado y el duelo era ranked)
-        if (plugin.getConfig().getBoolean("ux.auto-requeue", false)
+        boolean returnedToLobby = false;
+        try {
+            returnedToLobby = plugin.getTransferManager() != null
+                    && plugin.getTransferManager().finishAndReturn(duel, aborted);
+        } catch (RuntimeException ex) {
+            plugin.getLogger().severe("No se pudo programar el retorno del duelo " + duel.id()
+                    + ": " + ex.getMessage());
+        }
+        if (!returnedToLobby && plugin.getConfig().getBoolean("ux.auto-requeue", false)
                 && duel.mode().isRanked() && duel.kitType() != null) {
             for (UUID u : duel.allParticipants()) {
                 if (isPracticeBot(duel, u)) continue;
                 Player p = Bukkit.getPlayer(u);
                 if (p != null && p.isOnline()) {
-                    plugin.getMatchmakingManager().enqueue(p, duel.mode(),
-                            duel.kitType(), duel.predefinedKit());
-                    p.sendActionBar(Messages.raw("<#5fc8ff>Auto-requeue activado..."));
+                    try {
+                        plugin.getMatchmakingManager().enqueue(p, duel.mode(),
+                                duel.kitType(), duel.predefinedKit());
+                        p.sendActionBar(Messages.raw("<#5fc8ff>Auto-requeue activado..."));
+                    } catch (RuntimeException ex) {
+                        plugin.getLogger().warning("No se pudo reencolar a " + u + ": " + ex.getMessage());
+                    }
                 }
             }
         }
-        activeById.remove(duel.id());
-        duel.arena().release();
     }
 
     public boolean removeSpectator(Player viewer) {

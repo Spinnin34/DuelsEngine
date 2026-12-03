@@ -27,8 +27,9 @@ public class KitManagementMenu extends PaginatedMenu<Kit> {
     @Override
     protected ItemStack renderItem(Kit item, Player viewer) {
         return new ItemBuilder(item.icon())
-                .name("<#5fc8ff>" + item.displayName())
+                .name("<#5fc8ff>" + item.promoDisplayName())
                 .lore("<gray>ID: <yellow>" + item.id(),
+                      "<gray>Promo: <yellow>" + (item.hasPromoTag() ? item.promoTag() : "Sin tag"),
                       "<gray>Items: <yellow>" + countNonNull(item.contents()),
                       " ",
                       "<yellow>▶ Click izq.: <gray>editar contenidos",

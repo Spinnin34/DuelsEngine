@@ -2,10 +2,8 @@ package p.duelsEngine.ui;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.SkullMeta;
 import p.duelsEngine.DuelsEngine;
 import p.duelsEngine.database.entity.PlayerProfile;
 import p.duelsEngine.elo.Rank;
@@ -13,11 +11,10 @@ import p.duelsEngine.util.ItemBuilder;
 import p.duelsEngine.util.Sounds;
 
 import java.util.List;
-import java.util.UUID;
 
 /**
  * Tabla de líderes. Carga el top en background y muestra los 28 mejores con
- * cabezas de jugador.
+ * iconos de jugador.
  */
 public class LeaderboardMenu extends Menu {
 
@@ -52,35 +49,20 @@ public class LeaderboardMenu extends Menu {
             int total = prof.getWins() + prof.getLosses() + prof.getDraws();
             double wr = total == 0 ? 0 : (prof.getWins() * 100.0 / total);
 
-            ItemStack head = new ItemStack(Material.PLAYER_HEAD);
-            if (head.getItemMeta() instanceof SkullMeta sm) {
-                OfflinePlayer op = Bukkit.getOfflinePlayer(safeUuid(prof));
-                sm.setOwningPlayer(op);
-                head.setItemMeta(sm);
-            }
             ItemStack pretty = new ItemBuilder(Material.PLAYER_HEAD)
                     .name("<#ffd700>#" + (idx + 1) + " <white>" + prof.getName())
                     .lore("<gray>Rango: " + rank.displayName(),
-                          "<gray>ELO: <yellow>" + prof.getElo(),
+                          "<gray>ELO total: <yellow>" + plugin().getRankManager().totalElo(prof),
                           "<gray>V/D/E: <green>" + prof.getWins() + " <gray>/ <red>" + prof.getLosses()
                               + " <gray>/ <yellow>" + prof.getDraws(),
                           "<gray>Winrate: <gold>" + String.format("%.1f%%", wr))
                     .build();
-            // Inyectar el SkullMeta en el item construido.
-            if (pretty.getItemMeta() instanceof SkullMeta sm2 && head.getItemMeta() instanceof SkullMeta src) {
-                sm2.setOwningPlayer(src.getOwningPlayer());
-                pretty.setItemMeta(sm2);
-            }
             set(PaginatedMenu.CONTENT_SLOTS[idx], pretty);
             idx++;
         }
         set(4, new ItemBuilder(Material.GOLDEN_HELMET)
                 .name("<#ffd700><b>Top " + idx + " jugadores</b>")
                 .lore("<gray>Ordenados por ELO + rango.").build());
-    }
-
-    private UUID safeUuid(PlayerProfile p) {
-        try { return p.getUuid(); } catch (Exception e) { return new UUID(0, 0); }
     }
 }
 

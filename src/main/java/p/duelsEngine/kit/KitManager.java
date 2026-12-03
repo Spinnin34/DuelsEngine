@@ -48,12 +48,13 @@ public class KitManager {
                     continue;
                 }
                 String name = cfg.getString("name", id);
+                String promoTag = cfg.getString("promo-tag", "");
                 Material icon = Material.matchMaterial(cfg.getString("icon", "DIAMOND_SWORD"));
                 if (icon == null) icon = Material.DIAMOND_SWORD;
                 ItemStack[] contents = readArray(cfg, "contents", 36);
                 ItemStack[] armor = readArray(cfg, "armor", 4);
                 ItemStack offhand = cfg.getItemStack("offhand");
-                kits.put(id.toLowerCase(), new Kit(id, name, icon, contents, armor, offhand));
+                kits.put(id.toLowerCase(), new Kit(id, name, promoTag, icon, contents, armor, offhand));
             } catch (Exception e) {
                 plugin.getLogger().warning("No se pudo cargar el kit " + f.getName() + ": " + e.getMessage());
             }
@@ -172,6 +173,7 @@ public class KitManager {
         YamlConfiguration cfg = new YamlConfiguration();
         cfg.set("id", id);
         cfg.set("name", displayName);
+        cfg.set("promo-tag", kit.promoTag());
         cfg.set("icon", icon.name());
         cfg.set("contents", Arrays.asList(kit.contents()));
         cfg.set("armor", Arrays.asList(kit.armor()));
@@ -184,43 +186,42 @@ public class KitManager {
      * sus contenidos.
      */
     public void saveFromPlayerLike(Kit existing, Material newIcon) throws IOException {
-        Kit updated = new Kit(existing.id(), existing.displayName(), newIcon,
+        Kit updated = new Kit(existing.id(), existing.displayName(), existing.promoTag(), newIcon,
                 existing.contents(), existing.armor(), existing.offhand());
         kits.put(existing.id().toLowerCase(), updated);
-        YamlConfiguration cfg = new YamlConfiguration();
-        cfg.set("id", updated.id());
-        cfg.set("name", updated.displayName());
-        cfg.set("icon", newIcon.name());
-        cfg.set("contents", Arrays.asList(updated.contents()));
-        cfg.set("armor", Arrays.asList(updated.armor()));
-        cfg.set("offhand", updated.offhand());
-        cfg.save(new File(folder, updated.id() + ".yml"));
+        saveKit(updated);
     }
 
     /**
      * Re-guarda un kit existente con nuevos contenidos completos.
      */
     public void saveContents(Kit kit, ItemStack[] contents, ItemStack[] armor, ItemStack offhand) throws IOException {
-        Kit updated = new Kit(kit.id(), kit.displayName(), kit.icon(), contents, armor, offhand);
+        Kit updated = new Kit(kit.id(), kit.displayName(), kit.promoTag(), kit.icon(), contents, armor, offhand);
         kits.put(kit.id().toLowerCase(), updated);
-        YamlConfiguration cfg = new YamlConfiguration();
-        cfg.set("id", updated.id());
-        cfg.set("name", updated.displayName());
-        cfg.set("icon", updated.icon().name());
-        cfg.set("contents", Arrays.asList(updated.contents()));
-        cfg.set("armor", Arrays.asList(updated.armor()));
-        cfg.set("offhand", updated.offhand());
-        cfg.save(new File(folder, updated.id() + ".yml"));
+        saveKit(updated);
     }
 
     /** Renombra el display name de un kit y persiste. */
     public void rename(Kit kit, String newDisplayName) throws IOException {
-        Kit updated = new Kit(kit.id(), newDisplayName, kit.icon(),
+        Kit updated = new Kit(kit.id(), newDisplayName, kit.promoTag(), kit.icon(),
                 kit.contents(), kit.armor(), kit.offhand());
         kits.put(kit.id().toLowerCase(), updated);
+        saveKit(updated);
+    }
+
+    public void setPromoTag(Kit kit, String promoTag) throws IOException {
+        if (kit == null) throw new IllegalArgumentException("Kit inválido");
+        Kit updated = new Kit(kit.id(), kit.displayName(), promoTag, kit.icon(),
+                kit.contents(), kit.armor(), kit.offhand());
+        kits.put(kit.id().toLowerCase(), updated);
+        saveKit(updated);
+    }
+
+    private void saveKit(Kit updated) throws IOException {
         YamlConfiguration cfg = new YamlConfiguration();
         cfg.set("id", updated.id());
-        cfg.set("name", newDisplayName);
+        cfg.set("name", updated.displayName());
+        cfg.set("promo-tag", updated.promoTag());
         cfg.set("icon", updated.icon().name());
         cfg.set("contents", Arrays.asList(updated.contents()));
         cfg.set("armor", Arrays.asList(updated.armor()));

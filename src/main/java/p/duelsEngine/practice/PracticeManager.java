@@ -1,6 +1,5 @@
 package p.duelsEngine.practice;
 
-import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -26,7 +25,6 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.PotionMeta;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
-import org.bukkit.potion.PotionType;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 import p.duelsEngine.DuelsEngine;
@@ -90,22 +88,28 @@ public class PracticeManager implements Listener {
         bot.entityId(entity.getUniqueId());
         long now = System.currentTimeMillis();
         bot.nextAttackAt(now + 700L + difficulty.reactionMillis());
-        bot.nextTabHideAt(now + 250L);
+        bot.nextTabHideAt(now + 4000L);
+        bot.nextBlockAt(now + 900L);
+        bot.nextChaseJumpAt(now + 1200L);
         equipSmartOffhand(bot, entity);
         botsByVirtualId.put(virtualId, bot);
         virtualByEntityId.put(entity.getUniqueId(), virtualId);
         NmsPracticePlayerFactory.showToViewers(plugin, entity);
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             LivingEntity current = entity(bot);
+            if (current != null && current.isValid()) NmsPracticePlayerFactory.showToViewers(plugin, current);
+        }, 5L);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            LivingEntity current = entity(bot);
             if (current != null && current.isValid()) {
                 NmsPracticePlayerFactory.showToViewers(plugin, current);
                 NmsPracticePlayerFactory.hideFromTab(plugin, current);
             }
-        }, 2L);
+        }, 45L);
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             LivingEntity current = entity(bot);
             if (current != null && current.isValid()) NmsPracticePlayerFactory.hideFromTab(plugin, current);
-        }, 12L);
+        }, 80L);
         return true;
     }
 
@@ -115,8 +119,25 @@ public class PracticeManager implements Listener {
 
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
-        hideBotsFrom(event.getPlayer(), 5L);
-        hideBotsFrom(event.getPlayer(), 30L);
+        showBotsTo(event.getPlayer(), 10L);
+        showBotsTo(event.getPlayer(), 35L);
+        hideBotsFrom(event.getPlayer(), 70L);
+    }
+
+    private void showBotsTo(Player viewer, long delayTicks) {
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (!viewer.isOnline()) return;
+            for (PracticeBot bot : botsByVirtualId.values()) {
+                LivingEntity entity = entity(bot);
+                if (entity == null || !entity.isValid()) continue;
+                try {
+                    NmsPracticePlayerFactory.showToViewer(viewer, entity);
+                } catch (ReflectiveOperationException | RuntimeException ex) {
+                    plugin.getLogger().warning("No se pudo mostrar el bot NMS a "
+                            + viewer.getName() + ": " + ex.getMessage());
+                }
+            }
+        }, delayTicks);
     }
 
     private void hideBotsFrom(Player viewer, long delayTicks) {
@@ -141,8 +162,12 @@ public class PracticeManager implements Listener {
         var maxHealth = entity.getAttribute(Attribute.MAX_HEALTH);
         if (maxHealth != null) maxHealth.setBaseValue(health);
         entity.setHealth(Math.min(health, maxHealth == null ? health : maxHealth.getValue()));
+        entity.setMaximumNoDamageTicks(0);
+        entity.setNoDamageTicks(0);
         var attack = entity.getAttribute(Attribute.ATTACK_DAMAGE);
         if (attack != null) attack.setBaseValue(0.0);
+        entity.setInvisible(false);
+        entity.setCollidable(true);
         entity.setSilent(false);
     }
 
@@ -212,16 +237,39 @@ public class PracticeManager implements Listener {
             counts.goldenApples += amount;
         } else if ((item.getType() == Material.POTION || item.getType() == Material.SPLASH_POTION
                 || item.getType() == Material.LINGERING_POTION)
-                && item.getItemMeta() instanceof PotionMeta meta
-                && meta.getBasePotionType() != null) {
-            PotionType type = meta.getBasePotionType();
-            String name = type.name();
-            if (name.contains("STRENGTH")) counts.strengthPotions += amount;
-            else if (name.contains("FIRE_RESISTANCE")) counts.fireResistancePotions += amount;
-            else if (name.contains("SWIFTNESS") || name.contains("SPEED")) counts.speedPotions += amount;
-            else if (name.contains("REGENERATION")) counts.regenerationPotions += amount;
-            else if (name.contains("TURTLE") || name.contains("RESISTANCE")) counts.resistancePotions += amount;
+                && item.getItemMeta() instanceof PotionMeta meta) {
+            boolean counted = false;
+            if (meta.getBasePotionType() != null) {
+                counted = countPotionName(counts, meta.getBasePotionType().name(), amount);
+            }
+            if (!counted) {
+                for (PotionEffect effect : meta.getCustomEffects()) {
+                    if (countPotionEffect(counts, effect.getType(), amount)) break;
+                }
+            }
         }
+    }
+
+    private boolean countPotionName(SupplyCounts counts, String name, int amount) {
+        if (name == null) return false;
+        if (name.contains("STRENGTH")) counts.strengthPotions += amount;
+        else if (name.contains("FIRE_RESISTANCE")) counts.fireResistancePotions += amount;
+        else if (name.contains("SWIFTNESS") || name.contains("SPEED")) counts.speedPotions += amount;
+        else if (name.contains("REGENERATION")) counts.regenerationPotions += amount;
+        else if (name.contains("TURTLE") || name.contains("RESISTANCE")) counts.resistancePotions += amount;
+        else return false;
+        return true;
+    }
+
+    private boolean countPotionEffect(SupplyCounts counts, PotionEffectType type, int amount) {
+        if (type == null) return false;
+        if (type.equals(PotionEffectType.STRENGTH)) counts.strengthPotions += amount;
+        else if (type.equals(PotionEffectType.FIRE_RESISTANCE)) counts.fireResistancePotions += amount;
+        else if (type.equals(PotionEffectType.SPEED)) counts.speedPotions += amount;
+        else if (type.equals(PotionEffectType.REGENERATION)) counts.regenerationPotions += amount;
+        else if (type.equals(PotionEffectType.RESISTANCE)) counts.resistancePotions += amount;
+        else return false;
+        return true;
     }
 
     private ItemStack bestWeapon(ItemStack[] contents) {
@@ -314,9 +362,32 @@ public class PracticeManager implements Listener {
         if (distance <= effectiveReach(bot)
                 && now >= bot.nextAttackAt()
                 && now >= bot.usingItemUntil()
+                && now >= bot.blockingUntil()
                 && canSee(entity, target)) {
             attack(bot, entity, target, now);
         }
+    }
+
+    private void startBlocking(PracticeBot bot, long now, long durationMillis) {
+        long duration = Math.max(180L, durationMillis);
+        bot.blockingUntil(now + duration);
+        bot.nextBlockAt(now + duration + blockCooldown(bot));
+    }
+
+    private long blockDuration(PracticeBot bot) {
+        return switch (bot.difficulty()) {
+            case EASY -> 420L;
+            case NORMAL -> 520L;
+            case HARD -> 620L;
+        };
+    }
+
+    private long blockCooldown(PracticeBot bot) {
+        return switch (bot.difficulty()) {
+            case EASY -> 1700L;
+            case NORMAL -> 1250L;
+            case HARD -> 850L;
+        };
     }
 
     private void updateDecision(PracticeBot bot, LivingEntity entity, Player target, double distance, long now) {
@@ -333,8 +404,11 @@ public class PracticeManager implements Listener {
         if (target.getAttackCooldown() > 0.8f
                 && distance < 3.3
                 && bot.shieldAvailable()
+                && bot.offhandMode() == PracticeBot.OffhandMode.SHIELD
+                && now >= bot.nextBlockAt()
+                && now >= bot.usingItemUntil()
                 && ThreadLocalRandom.current().nextDouble() < bot.difficulty().blockChance()) {
-            bot.blockingUntil(now + ThreadLocalRandom.current().nextLong(280L, 620L));
+            startBlocking(bot, now, ThreadLocalRandom.current().nextLong(240L, blockDuration(bot)));
         }
         bot.nextDecisionAt(now + bot.difficulty().reactionMillis()
                 + ThreadLocalRandom.current().nextLong(60L, 150L));
@@ -431,13 +505,18 @@ public class PracticeManager implements Listener {
         if (now < bot.nextUtilityAt() || now < bot.usingItemUntil() || !canSee(entity, target)) return;
 
         double healthRatio = entity.getHealth() / maxHealth(entity);
-        if (distance > 8.0 && distance < 18.0 && bot.hasRangedPressure() && now >= bot.nextRangedAt()) {
+        boolean hasMeleeWeapon = PracticeCombatModel.isMeleeWeapon(bot.weapon().getType());
+        boolean tacticalRanged = !hasMeleeWeapon
+                || distance > 12.5
+                || bot.retreating() && healthRatio < 0.55
+                || ThreadLocalRandom.current().nextDouble() < rangedMixChance(bot);
+        if (distance > 8.0 && distance < 18.0 && bot.hasRangedPressure()
+                && tacticalRanged && now >= bot.nextRangedAt()) {
             if (shootRanged(bot, entity, target, distance, now)) return;
         }
         if (distance > 7.5 && distance < 22.0 && healthRatio > 0.45
-                && now >= bot.nextPearlAt() && bot.consumeEnderPearl()) {
-            pearlToward(duel, bot, entity, target, now);
-            return;
+                && now >= bot.nextPearlAt() && bot.enderPearls() > 0) {
+            if (pearlToward(duel, bot, entity, target, now)) return;
         }
         if (distance > effectiveReach(bot) + 0.7 && distance < 7.0
                 && bot.hasComboUtility() && ThreadLocalRandom.current().nextDouble() < utilityChance(bot)) {
@@ -468,7 +547,7 @@ public class PracticeManager implements Listener {
             return false;
         }
 
-        Vector direction = aimVector(entity, target, distance, 0.18);
+        Vector direction = aimVector(entity, target, distance, 0.035);
         Projectile projectile = entity.launchProjectile(projectileClass, direction.multiply(2.6));
         plannedAttacks.put(projectile.getUniqueId(), new PlannedAttack(damage, false));
         Bukkit.getScheduler().runTaskLater(plugin, () -> plannedAttacks.remove(projectile.getUniqueId()), 80L);
@@ -500,7 +579,7 @@ public class PracticeManager implements Listener {
             return false;
         }
 
-        Projectile projectile = entity.launchProjectile(projectileClass, aimVector(entity, target, distance, 0.06).multiply(2.2));
+        Projectile projectile = entity.launchProjectile(projectileClass, aimVector(entity, target, distance, 0.02).multiply(2.2));
         plannedAttacks.put(projectile.getUniqueId(), new PlannedAttack(0.6, false));
         Bukkit.getScheduler().runTaskLater(plugin, () -> plannedAttacks.remove(projectile.getUniqueId()), 50L);
         bot.nextUtilityAt(now + switch (bot.difficulty()) {
@@ -514,15 +593,16 @@ public class PracticeManager implements Listener {
         return true;
     }
 
-    private void pearlToward(Duel duel, PracticeBot bot, LivingEntity entity, Player target, long now) {
+    private boolean pearlToward(Duel duel, PracticeBot bot, LivingEntity entity, Player target, long now) {
         Vector awayFromTarget = entity.getLocation().toVector().subtract(target.getLocation().toVector()).setY(0);
         if (awayFromTarget.lengthSquared() < 0.01) awayFromTarget = new Vector(1, 0, 0);
         Location destination = target.getLocation().clone().add(awayFromTarget.normalize().multiply(2.8));
         destination = grounded(destination);
         if (destination == null || !duel.arena().contains(destination) || !isPassable(destination)) {
             bot.nextPearlAt(now + 2500L);
-            return;
+            return false;
         }
+        if (!bot.consumeEnderPearl()) return false;
         entity.getWorld().spawnParticle(Particle.PORTAL, entity.getLocation().add(0, 1.0, 0),
                 20, 0.35, 0.55, 0.35, 0.08);
         entity.getWorld().playSound(entity.getLocation(), Sound.ENTITY_ENDER_PEARL_THROW, 0.8f, 1.15f);
@@ -546,11 +626,13 @@ public class PracticeManager implements Listener {
             case HARD -> 7000L;
         });
         bot.nextUtilityAt(now + 900L);
+        return true;
     }
 
     private Vector aimVector(LivingEntity entity, Player target, double distance, double lift) {
         Vector origin = entity.getEyeLocation().toVector();
-        Vector aimAt = target.getEyeLocation().toVector().add(new Vector(0, distance * lift, 0));
+        double verticalCompensation = Math.min(0.42, distance * lift);
+        Vector aimAt = target.getEyeLocation().toVector().add(new Vector(0, verticalCompensation - 0.18, 0));
         Vector direction = aimAt.subtract(origin);
         double error = switch (practiceDifficulty(entity)) {
             case EASY -> 0.16;
@@ -655,9 +737,9 @@ public class PracticeManager implements Listener {
         }
 
         double speed = switch (bot.difficulty()) {
-            case EASY -> 0.20;
-            case NORMAL -> 0.28;
-            case HARD -> 0.34;
+            case EASY -> 0.26;
+            case NORMAL -> 0.36;
+            case HARD -> 0.43;
         };
         double healthRatio = entity.getHealth() / maxHealth(entity);
         boolean sprintChase = !bot.retreating()
@@ -670,13 +752,18 @@ public class PracticeManager implements Listener {
                 && now >= bot.blockingUntil();
         boolean sprinting = sprintChase || sprintEscape;
         setSprinting(entity, sprinting);
-        if (sprinting) speed *= 1.28;
-        if (now < bot.speedUntil()) speed += 0.07;
+        if (sprinting) speed *= 1.42;
+        maybePrepareChaseJump(bot, entity, target, distance, now, sprinting);
+        if (now < bot.speedUntil()) speed += 0.10;
         if (now < bot.blockingUntil()) speed *= 0.45;
         if (now < bot.usingItemUntil()) speed *= sprintEscape ? 0.55 : 0.28;
-        if (now < bot.comboUntil()) speed += 0.05;
-        Location next = entity.getLocation().add(desired.normalize().multiply(speed));
-        if (now >= bot.jumpUntil()) next = grounded(next);
+        if (now < bot.comboUntil()) speed += 0.07;
+        Location current = entity.getLocation();
+        Location next = current.clone().add(desired.normalize().multiply(speed));
+        Location ground = grounded(next);
+        if (ground != null) maybePrepareTerrainJump(bot, current, ground, now);
+        if (ground != null && now < bot.jumpUntil()) next = applyJumpArc(bot, ground, now);
+        else next = ground;
         if (next == null) {
             bot.flipStrafeDirection();
             setSprinting(entity, false);
@@ -685,13 +772,81 @@ public class PracticeManager implements Listener {
         }
         next.setYaw(entity.getLocation().getYaw());
         next.setPitch(0f);
-        if (duel.arena().contains(next) && (now < bot.jumpUntil() || isPassable(next))) {
+        if (duel.arena().contains(next) && canMoveTo(current, next, now < bot.jumpUntil())) {
             NmsPracticePlayerFactory.move(entity, next);
             animateWalk(entity);
         } else {
             bot.flipStrafeDirection();
             animateIdle(entity);
         }
+    }
+
+    private void maybePrepareChaseJump(PracticeBot bot, LivingEntity entity, Player target,
+                                       double distance, long now, boolean sprinting) {
+        if (!sprinting || bot.retreating() || now < bot.nextChaseJumpAt()) return;
+        if (now < bot.usingItemUntil() || now < bot.blockingUntil() || now < bot.jumpUntil()) return;
+        if (distance < 5.2 || !canSee(entity, target)) return;
+        double chance = switch (bot.difficulty()) {
+            case EASY -> 0.25;
+            case NORMAL -> 0.46;
+            case HARD -> 0.68;
+        };
+        long cooldown = switch (bot.difficulty()) {
+            case EASY -> 2400L;
+            case NORMAL -> 1550L;
+            case HARD -> 950L;
+        };
+        bot.nextChaseJumpAt(now + cooldown + ThreadLocalRandom.current().nextLong(0L, 450L));
+        if (ThreadLocalRandom.current().nextDouble() > chance) return;
+        startJump(bot, now, jumpDuration(bot));
+    }
+
+    private Location applyJumpArc(PracticeBot bot, Location grounded, long now) {
+        long duration = Math.max(1L, bot.jumpUntil() - bot.jumpStartedAt());
+        double progress = Math.min(1.0, Math.max(0.0, (now - bot.jumpStartedAt()) / (double) duration));
+        double height = Math.sin(progress * Math.PI) * 0.72;
+        Location jumped = grounded.clone().add(0, height, 0);
+        if (!jumped.getBlock().isPassable() || !jumped.clone().add(0, 1, 0).getBlock().isPassable()) return grounded;
+        return jumped;
+    }
+
+    private void maybePrepareTerrainJump(PracticeBot bot, Location current, Location ground, long now) {
+        if (now < bot.jumpUntil() || now - bot.lastJumpAt() < 180L) return;
+        double climb = ground.getY() - current.getY();
+        if (climb < 0.35 || climb > 1.25) return;
+        startJump(bot, now, jumpDuration(bot));
+        bot.lastJumpAt(now);
+    }
+
+    private void startJump(PracticeBot bot, long now, long durationMillis) {
+        bot.jumpStartedAt(now);
+        bot.jumpUntil(now + durationMillis);
+    }
+
+    private boolean canMoveTo(Location from, Location to) {
+        return canMoveTo(from, to, false);
+    }
+
+    private boolean canMoveTo(Location from, Location to, boolean allowStepOrJump) {
+        if (from == null || to == null || from.getWorld() == null || to.getWorld() == null) return false;
+        if (!from.getWorld().equals(to.getWorld())) return false;
+        Vector delta = to.toVector().subtract(from.toVector());
+        double distance = delta.length();
+        int steps = Math.max(1, (int) Math.ceil(distance / 0.22));
+        for (int i = 1; i <= steps; i++) {
+            Location sample = from.clone().add(delta.clone().multiply(i / (double) steps));
+            Location groundedSample = grounded(sample);
+            if (groundedSample == null) return false;
+            if (!isStandable(groundedSample)) return false;
+            double verticalChange = groundedSample.getY() - from.getY();
+            if (verticalChange > 1.25 || verticalChange < -3.25) return false;
+            if (!allowStepOrJump
+                    && verticalChange > 0.65
+                    && (!sample.getBlock().isPassable() || !sample.clone().add(0, 1, 0).getBlock().isPassable())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private boolean isPassable(Location location) {
@@ -731,6 +886,7 @@ public class PracticeManager implements Listener {
     private void maybePrepareCriticalJump(Duel duel, PracticeBot bot, LivingEntity entity,
                                           Player target, double distance, long now) {
         if (now < bot.usingItemUntil() || now < bot.blockingUntil()) return;
+        if (now < bot.jumpUntil()) return;
         if (now - bot.lastJumpAt() < jumpSpacing(bot)) return;
         if (distance > effectiveReach(bot) + 0.25 || !canSee(entity, target)) return;
         if (ThreadLocalRandom.current().nextDouble() > bot.difficulty().criticalChance()) return;
@@ -743,10 +899,9 @@ public class PracticeManager implements Listener {
         if (!jump.getBlock().isPassable() || !jump.clone().add(0, 1, 0).getBlock().isPassable()) return;
 
         bot.lastJumpAt(now);
-        bot.jumpUntil(now + 320L);
+        startJump(bot, now, jumpDuration(bot));
         setSprinting(entity, false);
         entity.setFallDistance(0.18f);
-        NmsPracticePlayerFactory.move(entity, jump);
         entity.getWorld().playSound(entity.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 0.25f, 1.8f);
     }
 
@@ -792,9 +947,17 @@ public class PracticeManager implements Listener {
 
     private long jumpSpacing(PracticeBot bot) {
         return switch (bot.difficulty()) {
-            case EASY -> 1900L;
-            case NORMAL -> 1150L;
-            case HARD -> 720L;
+            case EASY -> 1500L;
+            case NORMAL -> 850L;
+            case HARD -> 560L;
+        };
+    }
+
+    private long jumpDuration(PracticeBot bot) {
+        return switch (bot.difficulty()) {
+            case EASY -> 430L;
+            case NORMAL -> 390L;
+            case HARD -> 350L;
         };
     }
 
@@ -819,6 +982,14 @@ public class PracticeManager implements Listener {
             case EASY -> 0.28;
             case NORMAL -> 0.52;
             case HARD -> 0.78;
+        };
+    }
+
+    private double rangedMixChance(PracticeBot bot) {
+        return switch (bot.difficulty()) {
+            case EASY -> 0.05;
+            case NORMAL -> 0.10;
+            case HARD -> 0.16;
         };
     }
 
@@ -854,15 +1025,25 @@ public class PracticeManager implements Listener {
         boolean activeBlock = now < bot.blockingUntil();
         boolean reactiveBlock = attacker.getAttackCooldown() > 0.8f
                 && entity.getLocation().distance(attacker.getLocation()) < 3.4
+                && now >= bot.nextBlockAt()
+                && now >= bot.usingItemUntil()
                 && ThreadLocalRandom.current().nextDouble() < bot.difficulty().blockChance();
         if (!activeBlock && !reactiveBlock) return damage;
 
-        bot.blockingUntil(now + 450L);
+        if (reactiveBlock) startBlocking(bot, now, blockDuration(bot));
         animateBlock(entity);
         entity.getWorld().playSound(entity.getLocation(), Sound.ITEM_SHIELD_BLOCK, 0.9f, 1.0f);
         entity.getWorld().spawnParticle(Particle.CRIT, entity.getLocation().add(0, 1.3, 0),
                 6, 0.2, 0.2, 0.2, 0.01);
-        return Math.max(0.5, damage * 0.38);
+        return Math.max(0.8, damage * shieldReduction(bot));
+    }
+
+    private double shieldReduction(PracticeBot bot) {
+        return switch (bot.difficulty()) {
+            case EASY -> 0.62;
+            case NORMAL -> 0.50;
+            case HARD -> 0.42;
+        };
     }
 
     public boolean tryPopTotem(UUID virtualId, double incomingDamage) {
@@ -875,6 +1056,8 @@ public class PracticeManager implements Listener {
         long now = System.currentTimeMillis();
         entity.setHealth(Math.min(maxHealth(entity), 8.0));
         entity.setAbsorptionAmount(8.0);
+        entity.setMaximumNoDamageTicks(0);
+        entity.setNoDamageTicks(0);
         entity.setFireTicks(0);
         bot.regenerationUntil(now + 9000L);
         bot.resistanceUntil(Math.max(bot.resistanceUntil(), now + 5000L));
@@ -894,6 +1077,12 @@ public class PracticeManager implements Listener {
             LivingEntity current = entity(bot);
             if (current != null && current.isValid()) equipSmartOffhand(bot, current);
         }, 2L);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            LivingEntity current = entity(bot);
+            if (current == null || !current.isValid()) return;
+            current.setMaximumNoDamageTicks(0);
+            current.setNoDamageTicks(0);
+        }, 3L);
         return true;
     }
 
@@ -911,6 +1100,7 @@ public class PracticeManager implements Listener {
         if (remaining > 0.0) {
             entity.setHealth(Math.max(0.1, entity.getHealth() - remaining));
         }
+        entity.setMaximumNoDamageTicks(0);
         entity.setNoDamageTicks(0);
         entity.getWorld().playSound(entity.getLocation(), Sound.ENTITY_PLAYER_HURT, 0.65f, 1.05f);
         entity.getWorld().spawnParticle(Particle.DAMAGE_INDICATOR, entity.getLocation().add(0, 1.0, 0),
@@ -944,9 +1134,10 @@ public class PracticeManager implements Listener {
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
                 LivingEntity current = entity(bot);
                 if (current == null || !current.isValid() || current.isDead()) return;
-                Location next = current.getLocation().clone().add(horizontal.clone().multiply(0.45));
+                Location previous = current.getLocation();
+                Location next = previous.clone().add(horizontal.clone().multiply(0.45));
                 Location grounded = grounded(next);
-                if (grounded == null || !duel.arena().contains(grounded) || !isPassable(grounded)) return;
+                if (grounded == null || !duel.arena().contains(grounded) || !canMoveTo(previous, grounded)) return;
                 grounded.setYaw(current.getLocation().getYaw());
                 grounded.setPitch(0f);
                 NmsPracticePlayerFactory.move(current, grounded);

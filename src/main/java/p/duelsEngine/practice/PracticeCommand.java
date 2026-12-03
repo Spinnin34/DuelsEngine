@@ -9,6 +9,7 @@ import org.jetbrains.annotations.NotNull;
 import p.duelsEngine.DuelsEngine;
 import p.duelsEngine.kit.Kit;
 import p.duelsEngine.kit.KitType;
+import p.duelsEngine.ui.PracticeMenu;
 import p.duelsEngine.util.Messages;
 
 import java.util.ArrayList;
@@ -44,6 +45,11 @@ public class PracticeCommand implements CommandExecutor, TabCompleter {
         }
         plugin.getMatchmakingManager().leave(player.getUniqueId());
 
+        if (args.length == 0) {
+            new PracticeMenu(plugin).open(player);
+            return true;
+        }
+
         PracticeDifficulty difficulty = args.length >= 1 ? PracticeDifficulty.parse(args[0]) : PracticeDifficulty.NORMAL;
         KitSelection selection = selectKit(args.length >= 2 ? args[1] : null);
         if (selection == null) {
@@ -54,8 +60,8 @@ public class PracticeCommand implements CommandExecutor, TabCompleter {
             }
             return true;
         }
-        if (plugin.getDuelManager().startPractice(player, difficulty,
-                selection.kitType(), selection.kit(), null) == null) {
+        if (!plugin.requestPracticeStart(player, difficulty,
+                selection.kitType(), selection.kit())) {
             Messages.sendRaw(player, "<red>No se pudo iniciar la práctica. Revisa que haya una arena libre.");
         }
         return true;

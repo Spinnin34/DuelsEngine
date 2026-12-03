@@ -26,7 +26,7 @@ public class KitSelectorMenu extends Menu {
             if (slot % 9 == 8) slot += 2;
             boolean personal = plugin().getKitManager().hasPersonalLoadout(viewer.getUniqueId(), kit);
             set(slot, new ItemBuilder(kit.icon())
-                            .name("<#5fc8ff>" + kit.displayName())
+                            .name("<#5fc8ff>" + kit.promoDisplayName())
                             .lore("<gray>Click izquierdo para usar.",
                                   "<gray>Click derecho para ver/organizar.",
                                   personal ? "<green>Layout personal guardado." : "<dark_gray>Sin layout personal.").glow().build(),
@@ -41,7 +41,7 @@ public class KitSelectorMenu extends Menu {
                             return;
                         }
                         if (plugin().getMatchmakingManager().enqueue(p, mode, KitType.PREDEFINED, kit)) {
-                            Messages.sendRaw(p, "&aHas entrado a la cola con kit &f" + kit.displayName());
+                            Messages.sendRaw(p, "&aHas entrado a la cola con kit &f" + kit.promoDisplayName());
                         }
                     });
             slot++;

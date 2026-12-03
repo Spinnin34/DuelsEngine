@@ -87,12 +87,18 @@ final class NmsPracticePlayerFactory {
             if (!viewer.getWorld().equals(entity.getWorld())) continue;
             if (viewer.getLocation().distanceSquared(entity.getLocation()) > 160 * 160) continue;
             try {
-                sendSpawnPackets(viewer, entity);
+                showToViewer(viewer, entity);
             } catch (ReflectiveOperationException | RuntimeException ex) {
                 plugin.getLogger().warning("No se pudo mostrar el bot NMS a " + viewer.getName()
                         + ": " + ex.getMessage());
             }
         }
+    }
+
+    static void showToViewer(Player viewer, LivingEntity entity) throws ReflectiveOperationException {
+        if (viewer == null || entity == null || viewer.getUniqueId().equals(entity.getUniqueId())) return;
+        if (entity.getWorld() == null || !viewer.getWorld().equals(entity.getWorld())) return;
+        sendSpawnPackets(viewer, entity);
     }
 
     static void hideFromTab(DuelsEngine plugin, LivingEntity entity) {
